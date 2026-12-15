@@ -4,7 +4,7 @@ The `resultado` webview block (green ✓ or red ✕) and the fidelity rules that
 - `references/simulador-fidelidad.md`: same numbers A1–A12 (the code cites A6, A8, A9); the general rules stay in one line each, pointing to «Fidelidad de la demo», so they still apply when that skill is not installed. A1, A2, A3, A10 (derived texts), A11 and part B are SOW-only and stay complete.
 - `scripts/lib/demo-kit.js`: `JELOU_DEMO_KIT` points to the `kit` folder of a jelou-demo-whatsapp copy, to test a kit that is not in the library yet. Without it, nothing changes.
 - SKILL.md and `references/simulador-visual.md` say where the block and the rules live now.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15). The jelou-demo-whatsapp side (kit `resultado` block and «Fidelidad de la demo») is not published there yet; until it is, this skill draws its own copy of the block.
 
 # Review round: the simulator writes `<base>-recorridos-uat.json` for the UAT plan
 The UAT plan (`plan_uat.py` of the jelou-implementaciones skill) can show, for each acceptance case, the simulator journey where the client sees it, but that link was written by hand for one client. Now `sow_a_demo.js` (and so `build_all.js`) writes `<base>-recorridos-uat.json` next to the simulator HTML, ready for `plan_uat.py --recorridos`.
@@ -12,15 +12,15 @@ The UAT plan (`plan_uat.py` of the jelou-implementaciones skill) can show, for e
 - **Same ids as plan_uat**: `UAT-<position of the story, 2 digits>.<criterion index>` (a story without criteria is `.1`).
 - **Only links the SOW states, nothing guessed**: (a) a criterion with the new optional field `recorrido` ("principal", "completo" or "[Flujo.]Paso:etiqueta"); (b) a criterion whose «dado» or «cuando» quotes a button the person taps («toca «No acepto»») that exists in exactly one step of that story's flow. A journey with no explicit relation gets `uat: []`; cross-cutting cases from casos-uat.json and consent cases are not linked. `sin_recorrido` is filled only from the optional `historias[].sin_recorrido` / `criterios[].sin_recorrido`.
 - The console prints how many journeys have linked cases. Docs: references/simulador-visual.md, references/sow-json-format.md, SKILL.md. Tests: demo.test.js (format, numbering, explicit links only, `sin_recorrido`, modes, real build writes the file).
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: under each journey title, its flow, its stories and its UAT cases
 A journey said what happens but not which part of the SOW it shows, so the client and QA could not trace it to what was sold or to how it is accepted. Now the summary under the title ends with «Flujo del SOW: F2 · <flow name> · Historias: HU-03 · Casos UAT: UAT-03.2» («ninguno vinculado en el SOW» when there is no explicit link), and «Qué cambia en este journey» lists the flow(s), the title of each story and each linked case with its «cuando». The complete journey lists every flow and story it crosses. A SOW without stories shows only the flow. Same links as `recorridos-uat.json`, never inferred. Test in demo.test.js.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: full journey names, never cut at 60 characters
 Journey names were cut at 60 characters with «…», so two alternates of the same decision looked alike and the UAT plan warns about names ending in «…». Now the name is complete: «<flow> · <decision>: <exit>» or «<flow> · <option>», with a number only when two names are identical; the kit's list wraps long names. A flow id such as F2 is put before the flow name when the name does not already carry it. Test in demo.test.js.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: webview forms with their screens and example data; a failed step ends with a red ✕
 A form shown as a webview jumped straight to «Listo / Tu información fue enviada» without the fields the SOW defines, and the green ✓ also showed on journeys where that step fails, which tells the client something that is not true.
@@ -29,19 +29,19 @@ A form shown as a webview jumped straight to «Listo / Tu información fue envia
 - **Coherent data**: when a journey depends on a choice made in a selector (the system branches on the plan the person picked and this path is «Plan Premium»), the form shows that option selected and the later screens that showed the example show the same choice (rule A9).
 - kit-extension.js: new webview block `resultado` (green ✓ or red ✕, title, text). Webviews with identical content are merged. demo-recursos.js: an integration whose `sistema` is still «POR DEFINIR» / «POR COMPLETAR» no longer becomes the webview title; the resource name is shown.
 - Docs: references/simulador-visual.md. Tests: demo.test.js (screens and values, error variant without success, selector choice, `resultado` block in the extension).
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: one journey per decision the person takes with a button
 Only decisions taken by the system got their own journey. The options the person chooses with a button («No acepto», «Rechazar», «Hablar con un asesor») were inside the main journey, but auto-play always takes the main option, so the client never saw where the others lead. Now each option that leads somewhere else has its own journey «<flow> · <option>», which plays that option; options found inside an alternate journey are named «<alternate> → <option>». Paths already shown are not repeated, at most 12 per flow. List order per flow: main journey, the person's options, the system alternates. The console line counts them («N por decisión de la persona»). Docs: references/simulador-visual.md. Test in demo.test.js.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: «Recorrido completo» first in the simulator list
 Each flow was a separate journey, so nobody saw the whole conversation from the first message to the end. When two or more flows are chained with `continua_en`, the first journey of the list is now «F1 a F6 · Recorrido completo: <first flow> → <last flow>»: the main path of every flow of the longest chain, end to end, in one conversation. Each option that leaves that path ends with a notice that names the journey where it is shown («Esta opción tiene su propio recorrido en la lista: «…»»). Without chained flows nothing changes; with experience modes there is one per mode. Docs: references/simulador-visual.md, SKILL.md. Test in demo.test.js.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: simulator fidelity rules and the scope summary when sending a SOW
 New `references/simulador-fidelidad.md`, mandatory before delivering a simulator or a demo and when sending a SOW (SKILL.md points to it). The client takes the simulator as the document of what they will receive, so what is shown must be what was sold in the SOW and can be built: a coverage matrix (every scope point, criterion, rule and escalation has a journey or a step, or a reason why it is not simulated), the SOW's literal texts, real catalog and base data (only the example customer is fictitious), how the Shop, the gateway and each third party really work, honest results (rejected or pending never shows the success icon), the summary before each handover to an advisor, each button with its own path, data coherent between steps, unverified items labelled «(no probado — hay que probar)», the SOW already sent is never edited (only the simulator) and an automatic run of every journey before delivery. Part B: when a SOW is sent, it goes with a summary in the client's words ordered by the stages of the conversation (one section per flow, one for the client's team, one for what is out of scope), each bullet taken from the SOW scope. Born from the review of a client simulator.
-- Local change, not uploaded to the library.
+- Published to the library: revision bc38761c (2026-12-15).
 
 # Review round: optional input from Comercial in the pre-kickoff
 Feedback: Comercial sometimes shares its own offer (PDF, partner annex) and the Diio of its alignment meeting with Deployment (different from the presales handoff, usually several accounts in one meeting). Not always received, so it is an optional step that improves the pre-kickoff.
