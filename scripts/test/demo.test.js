@@ -273,6 +273,123 @@ t("outbound flow starts with a notification and a template", () => {
     assert(r.ok && /data-skins/.test(r.html) && /x-cam/.test(r.html));
   });
 }
+// ---- recorridos: completo, decisiones de la persona, formularios con datos, nombres completos, flujo/HU/UAT y recorridos-uat.json ----
+// SOW ficticio: dos flujos encadenados (F1 continúa en F2), una decisión con botón («No acepto»), un formulario en webview que puede fallar,
+// un selector que el sistema usa para decidir y tres historias (una con vínculo explícito, otra que no se prueba en el chat).
+const sowRecorridos = () => ({
+  meta: { proyecto: "Prueba de recorridos", cliente: "Cliente X", pais: "Ecuador", version: "1.2", estado: "en_revision" },
+  agentes: [
+    { id: "F1", nombre: "Bienvenida y términos", entrada: "inbound", modo_experiencia: "webview", continua_en: "F2", pasos: [
+      { id: "P1", tipo: "usuario", mensaje: "Hola", siguiente: [{ a: "P2" }] },
+      { id: "P2", tipo: "mensaje", etapa: "Términos", mensaje: "¿Aceptas los términos y condiciones del servicio?", botones: ["Acepto", "No acepto"], siguiente: [{ a: "P3", si: "Acepto" }, { a: "P9", si: "No acepto" }] },
+      { id: "P3", tipo: "mensaje", etapa: "Datos", mensaje: "Completa tus datos para continuar.", botones: ["Abrir formulario"], siguiente: [{ a: "P4" }] },
+      { id: "P4", tipo: "formulario", herramienta: "webview", etapa: "Datos", formulario: { titulo: "Tus datos", boton: "Enviar datos", campos: [
+        { etiqueta: "Número de documento", tipo: "numero", ejemplo: "0912345678" }, { etiqueta: "Ciudad", tipo: "texto", ejemplo: "Quito" },
+        { etiqueta: "Plan", tipo: "selector", opciones: ["Plan Básico", "Plan Premium"], ejemplo: "Plan Básico" }, { etiqueta: "Fecha de nacimiento", tipo: "fecha" },
+        { etiqueta: "Dirección", tipo: "texto" }, { etiqueta: "Ocupación", tipo: "texto", ejemplo: "Independiente" }, { etiqueta: "Acepto el uso de mis datos", tipo: "casilla" }] },
+        siguiente: [{ a: "P5" }] },
+      { id: "P5", tipo: "decision", diagrama: "¿Los datos del documento coinciden con el registro del titular en el sistema de la entidad?", siguiente: [{ a: "P6", si: "sí" }, { a: "P8", si: "no coincide" }] },
+      { id: "P6", tipo: "decision", diagrama: "¿Qué plan eligió?", siguiente: [{ a: "P7", si: "plan básico" }, { a: "P7P", si: "plan premium" }] },
+      { id: "P7", tipo: "fin", diagrama: "Continúa en el flujo F2", siguiente: [] },
+      { id: "P7P", tipo: "mensaje", etapa: "Plan premium", mensaje: "Elegiste el plan premium; un asesor te contactará.", siguiente: [{ a: "PF2" }] },
+      { id: "PF2", tipo: "fin", diagrama: "Fin: plan premium", siguiente: [] },
+      { id: "P8", tipo: "mensaje", etapa: "Error de datos", mensaje: "Los datos no coinciden. Revisa e inténtalo de nuevo.", siguiente: [{ a: "P3" }] },
+      { id: "P9", tipo: "mensaje", etapa: "Rechazo", mensaje: "Entendido. Sin aceptar los términos no podemos continuar.", siguiente: [{ a: "PF" }] },
+      { id: "PF", tipo: "fin", diagrama: "Fin: no acepta", siguiente: [] }] },
+    { id: "F2", nombre: "Pedido", entrada: "inbound", pasos: [
+      { id: "P1", tipo: "mensaje", etapa: "Pedido", mensaje: "¿Confirmas tu pedido?", botones: ["Confirmar", "Hablar con un asesor"], siguiente: [{ a: "P2", si: "Confirmar" }, { a: "P3", si: "Hablar con un asesor" }] },
+      { id: "P2", tipo: "mensaje", etapa: "Confirmación", mensaje: "Tu pedido quedó confirmado.", siguiente: [{ a: "PF" }] },
+      { id: "P3", tipo: "asesor", diagrama: "Pasa a un asesor", siguiente: [] },
+      { id: "PF", tipo: "fin", diagrama: "Fin: pedido confirmado", siguiente: [] }] },
+  ],
+  historias: [
+    { id: "HU-01", agente: "F1", titulo: "Aceptar los términos", criterios: [
+      { dado: "que la persona recibe los términos", cuando: "toca «Acepto»", entonces: "pasa al formulario de datos" },
+      { dado: "que la persona recibe los términos", cuando: "toca «No acepto»", entonces: "el bot cierra la conversación" },
+      { dado: "que la persona envió el formulario", cuando: "el documento no coincide", entonces: "el bot pide revisar los datos", recorrido: "P5:no coincide" }] },
+    { id: "HU-02", agente: "F2", titulo: "Confirmar el pedido", criterios: [
+      { dado: "que el pedido está listo", cuando: "la persona toca «Hablar con un asesor»", entonces: "pasa a un asesor" },
+      { dado: "que el pedido está listo", cuando: "la persona escribe que quiere cambiarlo", entonces: "el bot responde" }] },
+    { id: "HU-03", agente: "F2", titulo: "Reportes del pedido", sin_recorrido: "Se prueba fuera del chat (reportes)" },
+  ],
+});
+{
+  const r = buildGuion(sowRecorridos()); const g = r.guion; const J = (re) => g.journeys.find((j) => re.test(j.nombre));
+  const idsOk = (j) => { const ids = new Set(j.pasos.map((p) => p.id).filter(Boolean)); return j.pasos.every((p) => (!p.ir || ids.has(p.ir)) && arr2(p).every((b) => !b.ir || ids.has(b.ir))); };
+  const arr2 = (p) => [...(p.botones || []), ...(p.secciones || []).flatMap((s) => s.filas || [])];
+  t("recorridos: the complete journey goes first, joins the chained flows and sends off-path options to a notice naming their own journey", () => {
+    const c = g.journeys[0];
+    assert.strictEqual(c.id, "completo"); assert.strictEqual(c.nombre, "F1 a F2 · Recorrido completo: Bienvenida y términos → Pedido");
+    assert(c.pasos.some((p) => /¿Aceptas los términos/.test(p.cuerpo || "")) && c.pasos.some((p) => /¿Confirmas tu pedido/.test(p.cuerpo || "")), "both flows in one conversation");
+    assert(idsOk(c), "every ir exists");
+    const fins = c.pasos.filter((p) => p.tipo === "fin").map((p) => p.texto);
+    assert(fins.includes("Fin: pedido confirmado"), fins.join(" | "));
+    assert(fins.some((x) => /propio recorrido en la lista: «F1 · Bienvenida y términos · No acepto»/.test(x)) && fins.some((x) => /«F2 · Pedido · Hablar con un asesor»/.test(x)), fins.join(" | "));
+    const terminos = c.pasos.find((p) => p.tipo === "botones" && /¿Aceptas/.test(p.cuerpo)); const pi = terminos.principal || 0;
+    assert(terminos.botones[pi].titulo === "Acepto" && /^completo_otra_/.test(terminos.botones[1 - pi].ir));
+    const sinCadena = buildGuion(load("demo-pago-fixture.json")).guion; assert(!sinCadena.journeys.some((j) => j.id === "completo"), "no chain (continua_en): no complete journey");
+  });
+  t("recorridos: a decision the person takes with a button is its own journey, with that button as the auto-played option", () => {
+    const j = J(/^F1 · Bienvenida y términos · No acepto$/); assert(j, g.journeys.map((x) => x.nombre).join(" | "));
+    const b = j.pasos.find((p) => p.tipo === "botones" && /¿Aceptas/.test(p.cuerpo)); assert.strictEqual(b.botones[b.principal || 0].titulo, "No acepto");
+    assert(j.pasos.some((p) => /Sin aceptar los términos/.test(p.texto || "")) && j.pasos[j.pasos.length - 1].texto === "Fin: no acepta");
+    assert(J(/^F2 · Pedido · Hablar con un asesor$/), "button decision in the second flow");
+    assert(g.journeys.every(idsOk), "every ir of every journey exists");
+    assert(new Set(g.journeys.map((x) => x.id)).size === g.journeys.length, "unique ids");
+  });
+  t("recorridos: forms in webview show the SOW fields with example data over several screens; a failed form ends with a red ✕, never ✓", () => {
+    const main = g.journeys.find((j) => j.id === "f1"); const cta = main.pasos.find((p) => p.tipo === "cta_url"); const w = g.webviews[cta.webview];
+    assert(w.pantallas.length === 2 && /Paso 1 de 2/.test(JSON.stringify(w.pantallas[0])), "7 fields: two screens");
+    const bloques = w.pantallas.flatMap((p) => p.bloques); const campos = bloques.filter((b) => b.tipo === "campo");
+    assert(campos.length >= 5 && campos.every((b) => String(b.valor).trim()), "no empty values");
+    assert(campos.some((b) => b.valor === "0912345678") && campos.some((b) => /☑/.test(b.valor)) && bloques.some((b) => b.tipo === "opciones" && b.titulo === "Plan"));
+    assert(w.exito && /Tus datos/.test(w.exito.texto) && w.exito.titulo !== "Listo", "the confirmation names the form");
+    const alt = J(/no coincide$/); const wv = alt.pasos.find((p) => p.webview).webview; const we = g.webviews[wv];
+    assert(/_error$/.test(wv) && !we.exito, "failing path: no success screen");
+    const ultima = we.pantallas[we.pantallas.length - 1].bloques.find((b) => b.tipo === "resultado"); assert(ultima && ultima.estado === "error" && /No coincide/.test(ultima.texto));
+    assert(!g.webviews[main.pasos.find((p) => p.tipo === "cta_url").webview].pantallas.some((p) => p.bloques.some((b) => b.tipo === "resultado")), "the success path keeps its ✓");
+    const prem = J(/plan premium$/); const wp = g.webviews[prem.pasos.find((p) => p.webview).webview];
+    assert(wp.pantallas.flatMap((p) => p.bloques).some((b) => b.tipo === "campo" && b.etiqueta === "Plan" && /^Plan Premium/.test(b.valor)), "the form shows the plan this path depends on");
+    const ext = fs.readFileSync(path.join(__dirname, "..", "..", "assets", "visuales", "kit-extension.js"), "utf8");
+    assert(/case 'resultado'/.test(ext) && /x-res\.err/.test(ext), "kit-extension draws the result block");
+  });
+  t("resultado block: the kit engine draws it when it has it; the extension only for an older kit", () => {
+    const ext = fs.readFileSync(path.join(__dirname, "..", "..", "assets", "visuales", "kit-extension.js"), "utf8");
+    const correr = (motor) => { const vm = require("vm"); const ctx = { console, esc: (x) => String(x), tx: (x) => String(x), wvBlock: motor, document: { head: { appendChild() {} }, createElement: () => ({}) } }; ctx.window = ctx; vm.createContext(ctx); try { vm.runInContext(ext, ctx); } catch (e) { /* la parte del selector de modo necesita el DOM real */ } return ctx.wvBlock; };
+    const b = { tipo: "resultado", estado: "error", titulo: "No se pudo completar", texto: "Motivo" };
+    const conKit = correr((x) => (x.tipo === "resultado" ? "<div class=\"wv-res err\">MOTOR</div>" : ""));
+    assert(/MOTOR/.test(conKit(b, 1, {}, "#000")), "uses the block of the kit engine");
+    const kitViejo = correr(() => "");
+    const html = kitViejo(b, 1, {}, "#000"); assert(/x-res err/.test(html) && /✕/.test(html) && !/✓/.test(html), "older kit: the extension draws the red ✕");
+  });
+  t("recorridos: journey names are complete, never cut", () => {
+    assert(g.journeys.every((j) => !/…|\.\.\.$/.test(j.nombre)));
+    assert(J(/^F1 · Bienvenida y términos · Los datos del documento coinciden con el registro del titular en el sistema de la entidad: no coincide$/), "full decision text and label");
+  });
+  t("recorridos: under each title, its flow, its stories and its UAT cases (only explicit links)", () => {
+    const main = g.journeys.find((j) => j.id === "f1");
+    assert(/Flujo del SOW: F1 · Bienvenida y términos · Historias: HU-01 · Casos UAT: UAT-01\.1\./.test(main.resumen), main.resumen);
+    assert(main.puntos.some((p) => /^HU-01 · Aceptar los términos/.test(p)) && main.puntos.some((p) => /^UAT-01\.1: toca «Acepto»/.test(p)));
+    assert(/Casos UAT: UAT-01\.2/.test(J(/No acepto$/).resumen) && /Casos UAT: UAT-01\.3/.test(J(/no coincide$/).resumen) && /Casos UAT: UAT-02\.1/.test(J(/Hablar con un asesor$/).resumen));
+    assert(/Casos UAT: ninguno vinculado en el SOW/.test(g.journeys.find((j) => j.id === "f2").resumen), "no quote, no explicit link: no case");
+    assert(/Flujo del SOW: F1 a F2/.test(g.journeys[0].resumen) && /UAT-01\.1/.test(g.journeys[0].resumen), "the complete journey shows the main-path cases");
+    const pk = buildGuion(load("prekickoff-fixture.json")).guion; assert(pk.journeys.every((j) => /Flujo del SOW/.test(j.resumen) && !/Casos UAT/.test(j.resumen)), "without stories: only the flow");
+  });
+  t("recorridos: recorridos-uat.json has the version, the visible numbering, full names and only explicit links", () => {
+    const rec = r.recorridosUat;
+    assert.strictEqual(rec.sow_version, "1.2");
+    assert.deepStrictEqual(rec.recorridos.map((x) => x.n), g.journeys.map((_, i) => String(i + 1).padStart(2, "0")));
+    assert(rec.recorridos[0].id === "completo" && rec.recorridos.every((x, i) => x.nombre === g.journeys[i].nombre && Array.isArray(x.uat)));
+    const por = Object.fromEntries(rec.recorridos.map((x) => [x.id, x.uat]));
+    assert.deepStrictEqual(por.f1, ["UAT-01.1"]); assert.deepStrictEqual(por.f2, []); assert.deepStrictEqual(por.completo, ["UAT-01.1"]);
+    assert(!JSON.stringify(rec).includes("UAT-02.2"), "a case with no explicit relation is not linked");
+    assert.deepStrictEqual(rec.sin_recorrido, { "UAT-03.": "Se prueba fuera del chat (reportes)" });
+    assert.deepStrictEqual(buildGuion(load("demo-pago-fixture.json")).recorridosUat.sin_recorrido, {}, "sin_recorrido only with data from the SOW");
+    const sm = sowRecorridos(); delete sm.agentes[0].modo_experiencia; delete sm.agentes[0].pasos[3].herramienta;   // sin modo definido: un recorrido por modo y selector
+    const m = buildGuion(sm); assert(m.guion.modos, "three modes"); const visibles = m.guion.journeys.filter((j) => !j.modo || j.modo === m.guion.modos.inicial);
+    assert.deepStrictEqual(m.recorridosUat.recorridos.map((x) => x.id), visibles.map((j) => j.id), "with modes: the journeys of the initial mode");
+  });
+}
 t("kit lookup: finds the kit from the plugin or the skill library cache and never throws", () => {
   const f = K.findKit(); assert(f === null || fs.existsSync(path.join(f, "build.py")));
   const c = K.kitFromSkillCache(); assert(c === null || fs.existsSync(path.join(c, "build.py")));
@@ -301,6 +418,16 @@ if (K.findKit()) {
     const r = spawnSync("node", [path.join(__dirname, "..", "sow_a_demo.js"), path.join(__dirname, "demo-pago-fixture.json"), out], { encoding: "utf8" });
     assert.strictEqual(r.status, 0, r.stdout + r.stderr);
     assert(fs.statSync(out).size > 100000);
+  });
+  t("real build of the journeys fixture: validated, with the result block and <base>-recorridos-uat.json next to the HTML", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "demo-rec-")); const sowF = path.join(dir, "sow.json"); fs.writeFileSync(sowF, JSON.stringify(sowRecorridos()));
+    const out = path.join(dir, "SOW-cliente-x-v1.2-simulador.html");
+    const r = spawnSync("node", [path.join(__dirname, "..", "sow_a_demo.js"), sowF, out], { encoding: "utf8" });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const recF = path.join(dir, "SOW-cliente-x-v1.2-recorridos-uat.json"); assert(fs.existsSync(recF), "recorridos-uat.json next to the HTML");
+    const rec = JSON.parse(fs.readFileSync(recF, "utf8")); const html = fs.readFileSync(out, "utf8");
+    assert(rec.recorridos[0].id === "completo" && rec.recorridos.every((x) => html.includes(JSON.stringify(x.nombre).slice(1, -1)) || html.includes(x.nombre)), "the names are the ones in the HTML");
+    assert(/case 'resultado'/.test(html) && /con casos UAT vinculados/.test(r.stdout));
   });
 } else console.log("skip real build: plugin jelou-demos-whatsapp not installed");
 console.log(`\n${n} demo tests passed` + (failed ? `, ${failed} FAILED` : ""));
