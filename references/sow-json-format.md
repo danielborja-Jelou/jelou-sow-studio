@@ -156,6 +156,10 @@ As in v1: `reglas` (with `parametros`, `si_no_cumple`, `fuente`), `solucion.comp
 ### Stories (`historias`) and tests (`pruebas`)
 `historias[]`: `{ "id": "HU-LF-01", "agente": "R1", "titulo": "Bienvenida con botones", "perfil": "…", "quiero": "…", "para": "…", "reglas": ["RN-01"], "criterios": [ { "dado": "…", "cuando": "…", "entonces": "…" } ] }`. `pruebas[]` as in v1.
 
+Optional, only for the link between the simulator and the UAT plan (`<base>-recorridos-uat.json`, read by `plan_uat.py --recorridos`; see references/simulador-visual.md §1f). The UAT id of a criterion is `UAT-<position of the story, 2 digits>.<criterion index>`.
+- `criterios[].recorrido`: the simulator journey where the criterion is seen, when the quote rule does not find it. `"principal"` (the main journey of the story's flow), `"completo"` (the «Recorrido completo») or `"[Flujo.]Paso:etiqueta"`: the step of the decision and the exit or button label as written in `siguiente[].si` or in the button (`"P5:no coincide"`, `"F2.P1:Hablar con un asesor"`). Without it, a criterion is linked only when its «dado» or «cuando» quotes a button the person taps («toca «No acepto»») that exists in exactly one step of the story's flow.
+- `criterios[].sin_recorrido` / `historias[].sin_recorrido`: why that case (or every case of the story) has no journey in the simulator, e.g. «Se prueba fuera del chat (reportes)». Goes to `sin_recorrido` of the file; plan_uat stops warning about it.
+
 ### Scope lock (`alcance.base`, `ampliaciones_solicitadas`, `cambios_respecto_preventa`)
 Normally the client does NOT ask for extras, and the scope must not change from the presales SOW unless Comercial approves the addition and it is charged.
 ```jsonc

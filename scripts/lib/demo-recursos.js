@@ -85,7 +85,8 @@ function proveedorDe(r, ctx, forzado, integ, pais) {
   // un proveedor por país (mercadopago-colombia…) hereda del proveedor base con el mismo `match` lo que no defina (mensaje propio, medios…)
   if (p && p.match) { const h = lista.find((x) => x !== p && x.match === p.match && !arr(x.paises).length); if (h) p = { ...h, ...p }; }
   const def = r.proveedor_por_defecto || {};
-  const sistema = integ && integ.sistema && !/^jelou/i.test(integ.sistema) ? integ.sistema : null;
+  // un sistema «POR DEFINIR» no es un nombre: la pantalla usa el nombre por defecto del recurso («Verificación de identidad»…)
+  const sistema = integ && integ.sistema && !/^jelou/i.test(integ.sistema) && !/POR (DEFINIR|COMPLETAR)/i.test(integ.sistema) ? integ.sistema : null;
   const base = p || { id: slug(sistema || def.nombre || r.nombre), nombre: sistema || def.nombre || (integ && integ.nombre) || r.nombre };
   return { ...def, ...base, nombre: (p && p.nombre) || sistema || def.nombre || base.nombre };
 }
