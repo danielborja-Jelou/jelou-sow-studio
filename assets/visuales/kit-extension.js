@@ -1,6 +1,7 @@
 /* Extensión visual de jelou-sow-studio para los webviews del kit jelou-demo-whatsapp (no modifica el plugin).
    Se inyecta al final del HTML generado y envuelve la función global wvBlock del motor.
    Bloques nuevos: imagen, captura, camara, firma, codigo, productos, lista, progreso, documento, checklist, boton.
+   resultado (✓ verde o ✕ roja si falla) es del kit de jelou-demo-whatsapp; aquí queda solo para kits anteriores que no lo traen.
    Ver references/simulador-visual.md. */
 (function () {
   if (typeof wvBlock !== 'function') { console.warn('[kit-extension] wvBlock no existe: el motor del kit cambió; los bloques extendidos no se dibujarán.'); return; }
@@ -37,7 +38,8 @@
     '.x-chips{padding:8px 14px;background:#fff}.x-chips h5{margin:0 0 7px;font:700 11px Manrope,system-ui;letter-spacing:.8px;color:#1f2937}.x-chips div{display:flex;gap:8px;flex-wrap:wrap}.x-chips span{border:1px solid #dfe3e8;border-radius:18px;padding:6px 13px;font-size:12.5px;display:inline-flex;gap:6px;align-items:center}.x-chips span.on{background:#111827;color:#fff;border-color:#111827}.x-chips span u{width:11px;height:11px;border-radius:50%;border:1px solid #9ca3af;display:inline-block}',
     '.x-dark{display:block;margin:12px 14px;padding:13px;text-align:center;border-radius:14px;background:#111827;color:#fff;font:600 14px Manrope,system-ui}',
     '.x-price{display:flex;justify-content:space-between;align-items:baseline;padding:10px 14px 2px;background:#fff}.x-price b{font-size:18px}.x-price span{font-size:17px;font-weight:700}',
-    '.x-btn{display:block;margin:10px 12px;padding:11px;text-align:center;border-radius:10px;border:1.5px solid var(--x,#00b3c7);color:var(--x,#00b3c7);font:600 13px Manrope,system-ui;background:#fff}'
+    '.x-btn{display:block;margin:10px 12px;padding:11px;text-align:center;border-radius:10px;border:1.5px solid var(--x,#00b3c7);color:var(--x,#00b3c7);font:600 13px Manrope,system-ui;background:#fff}',
+    '.x-res{display:flex;flex-direction:column;align-items:center;gap:10px;padding:34px 24px;text-align:center;font-family:Manrope,sans-serif}.x-res .ic{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 38px/1 system-ui}.x-res.err .ic{background:#e5484d}.x-res.ok .ic{background:#1daa61}.x-res h3{margin:6px 0 0;font-size:22px}.x-res p{margin:0;color:#576a78;font-size:14.5px;max-width:270px}'
   ].join('\n');
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   var E = function (v) { return esc(tx(v == null ? '' : v)); };
@@ -64,6 +66,9 @@
       case 'boton_oscuro': return '<div class="x-dark">' + E(b.texto || 'Continuar') + '</div>';
       case 'titulo_precio': return '<div class="x-price"><b>' + E(b.titulo) + '</b><span>' + E(b.precio) + '</span></div>' + (b.texto ? '<p style="margin:0;padding:2px 14px 8px;background:#fff;color:#4b5563;font-size:12.5px">' + E(b.texto) + '</p>' : '');
       case 'boton': return '<div class="x-btn" ' + c + '>' + E(b.texto || 'Continuar') + '</div>';
+      // resultado de un paso: estado «error» = ✕ roja (un formulario que falla nunca muestra el ✓ de éxito); «ok» = ✓ verde
+      // desde la versión del kit que lo trae, el bloque es de jelou-demo-whatsapp: se usa el del motor; si el kit es anterior, se dibuja aquí igual
+      case 'resultado': { var nativo = orig(b, bi, sel, color); if (nativo) return nativo; var ok = b.estado !== 'error'; return '<div class="x-res ' + (ok ? 'ok' : 'err') + '"><div class="ic">' + (ok ? '✓' : '✕') + '</div><h3>' + E(b.titulo || (ok ? 'Listo' : 'No se pudo completar')) + '</h3>' + (b.texto ? '<p>' + E(b.texto) + '</p>' : '') + '</div>'; }
       default: return orig(b, bi, sel, color);
     }
   };
