@@ -53,6 +53,9 @@ function kitFromLibrary() {
 
 // Kit instalado y utilizable, o null: plugin instalado, carpeta estable del plugin, o skill ya descargada de la library
 function findKit() {
+  // JELOU_DEMO_KIT: carpeta `kit` de una copia de jelou-demo-whatsapp (para probar una versión que aún no está en la library)
+  const forzado = process.env.JELOU_DEMO_KIT;
+  if (forzado) { const k = fs.existsSync(path.join(forzado, "build.py")) ? forzado : kitDeSkill(forzado); if (k) return k; }
   const dir = installedPluginDir();
   if (dir) { const k = kitOf(dir); if (k) return k; }
   const local = kitOf(path.join(LOCAL_DIR, "plugins", PLUGIN));   // carpeta estable, aunque `claude` no responda

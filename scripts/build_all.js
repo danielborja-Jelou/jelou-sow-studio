@@ -6,7 +6,8 @@
 //                         (client = business questions, tecnico = for the client's TI team when there is something technical, internal).
 //                         Activated by `--modo prekickoff` or by meta.fase = "prekickoff".
 //
-// Usage: node build_all.js sow.json out-dir [--modo prekickoff|completo] [--force]
+// Usage: node build_all.js sow.json out-dir [--modo prekickoff|completo] [--voz] [--force]
+//   --voz     also <base>-simulador-voz.html: a copy of the simulator narrated by voice (draft narration <base>-narracion.json, never overwritten)
 //   --force   build even if the linter reports errors (the Word file is marked "en revisión" unless meta.estado is "aprobado")
 const fs = require("fs");
 const path = require("path");
@@ -22,8 +23,9 @@ const antIdx = argv.indexOf("--anterior");
 const anteriorFile = antIdx >= 0 ? argv[antIdx + 1] : null;   // sow.json del pre-kickoff: fase 2 explícita (qué cambió)
 const args = argv.filter((a, i) => !a.startsWith("--") && !(modoIdx >= 0 && i === modoIdx + 1) && !(antIdx >= 0 && i === antIdx + 1) && !(fmtIdx >= 0 && i === fmtIdx + 1));
 const force = argv.includes("--force");
+const voz = argv.includes("--voz");   // optional: also a voice copy of the simulator (kit jelou-demo-whatsapp, kit/voz)
 const [inFile, outDir] = args;
-if (!inFile || !outDir) { console.error("Usage: node build_all.js sow.json out-dir [--modo prekickoff|completo] [--anterior sow-prekickoff.json] [--formato kickoff|completo] [--force]"); process.exit(2); }
+if (!inFile || !outDir) { console.error("Usage: node build_all.js sow.json out-dir [--modo prekickoff|completo] [--anterior sow-prekickoff.json] [--formato kickoff|completo] [--voz] [--force]"); process.exit(2); }
 const sow = JSON.parse(fs.readFileSync(inFile, "utf8"));
 const meta = sow.meta || {};
 if (modoArg && !["prekickoff", "completo"].includes(modoArg)) { console.error('--modo must be "prekickoff" or "completo".'); process.exit(2); }
@@ -126,6 +128,24 @@ try {
       fs.writeFileSync(out, S.buildHtml(sow, { diagramas }));
       console.warn(`Simulator: the jelou-demo-whatsapp kit could not be used; wrote the basic built-in simulator instead: ${out}`);
     } catch (e) { console.warn("Simulator skipped:", e.message); }
+  }
+  // 4b. Optional voice copy (--voz): <base>-simulador-voz.html, with the narration <base>-narracion.json (kit jelou-demo-whatsapp, kit/voz).
+  //     The draft is written only when that file does not exist yet: a reviewed narration is never overwritten. The simulator is not touched.
+  if (voz) {
+    try {
+      const K = require("./lib/demo-kit"); const kit = ok && K.findKit();
+      const av = kit && path.join(kit, "voz", "agregar_voz.js");
+      if (!ok) console.warn("Voz: without the kit simulator there is no voice copy.");
+      else if (!av || !fs.existsSync(av)) console.warn("Voz: the jelou-demo-whatsapp kit in use has no voz/agregar_voz.js (older version); the voice copy is skipped.");
+      else {
+        const narr = path.join(outDir, `${base}-narracion.json`);
+        if (!fs.existsSync(narr)) { const d = node("sow_a_narracion.js", [inFile, out, narr]); process.stdout.write(d.stdout); process.stderr.write(d.stderr); }
+        else console.log(`Voz: using the existing narration (not overwritten): ${narr}`);
+        const v = spawnSync("node", [av, out, narr, path.join(outDir, `${base}-simulador-voz.html`)], { encoding: "utf8" });
+        process.stdout.write(v.stdout); process.stderr.write(v.stderr);
+        if (v.status !== 0) console.warn("Voz: the narration has errors (keys that do not exist in the simulator); the voice copy was not built.");
+      }
+    } catch (e) { console.warn("Voz skipped:", e.message); }
   }
 }
 
