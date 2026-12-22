@@ -396,6 +396,43 @@ t("kit lookup: finds the kit from the plugin or the skill library cache and neve
   const old = process.env.SKILLBOX_MJS; process.env.SKILLBOX_MJS = path.join(os.tmpdir(), "no-existe.mjs");
   assert.doesNotThrow(() => K.kitFromLibrary()); if (old === undefined) delete process.env.SKILLBOX_MJS; else process.env.SKILLBOX_MJS = old;
 });
+// ---- Narración para la copia con voz (sow_a_narracion.js): borrador desde el SOW, negocio sin lo técnico
+{
+  const NR = require("../sow_a_narracion");
+  const sow = load("demo-pago-fixture.json");
+  const { guion } = buildGuion(sow);
+  const { N } = NR.borrador(sow, guion);
+  const textos = (capa) => Object.values(N.journeys).flatMap((j) => Object.values(j[capa] || {}));
+  t("voice draft: marked as draft, guided tour = first journey, every journey present", () => {
+    assert.strictEqual(N._borrador, true);
+    assert.strictEqual(N.guiado.journey, guion.journeys[0].id);
+    assert.deepStrictEqual(Object.keys(N.journeys), guion.journeys.map((j) => j.id));
+    guion.journeys.forEach((j) => assert.strictEqual(N.journeys[j.id].pasos_total, j.pasos.length));
+  });
+  t("voice draft: the business narration never carries the technical part of the panel notes", () => {
+    const neg = textos("pasos").join(" ");
+    assert(!/Componente Jelou|Detrás de escena|INT-\d|WS#|\(/.test(neg), neg.slice(0, 300));
+    assert(/Aquí se decide: ¿Se pudo leer el código QR\? En este recorrido: sí\./.test(neg));
+  });
+  t("voice draft: every step with a panel note has its business key (the voice never falls back to the mixed note)", () => {
+    guion.journeys.forEach((j) => j.pasos.forEach((p, i) => { if (p.nota) assert(N.journeys[j.id].pasos["s" + i] != null, `${j.id} s${i}`); }));
+  });
+  t("voice draft: technical narration names the integration once in full, says what is not tested, then only by name", () => {
+    const todo = Object.values(N.journeys[guion.journeys[0].id].tecnico).join(" ");
+    assert(/Se conecta con API consulta y validación de ticket/.test(todo) && /no está probada/.test(todo) && /respuesta es simulada/.test(todo));
+    assert.strictEqual((todo.match(/Se conecta con Pasarela de pagos Datafast/g) || []).length, 1);
+    const { separar } = NR.narrador(sow), vistas = new Set(), nota = "Etapa: Pago. Integración INT-4: Pasarela de pagos Datafast.";
+    assert(/Se conecta con/.test(separar(nota, vistas).tecnico) && separar(nota, vistas).tecnico === "Otra vez Pasarela de pagos Datafast.");
+  });
+  t("voice draft: an authentication value that looks like a key is never narrated; internal alerts never enter", () => {
+    const s2 = JSON.parse(JSON.stringify(sow));
+    // armado en partes: el valor de prueba no debe parecer una clave real en el repo (push protection)
+    s2.integraciones[0].autenticacion = "Bearer " + ["sk", "live", "abcdefghijklmnopqrstuvwxyz0123"].join("_");
+    s2.alertas_internas = ["ALERTA INTERNA: no mostrar"];
+    const out = JSON.stringify(NR.borrador(s2, buildGuion(s2).guion).N);
+    assert(!/sk_live_|ALERTA INTERNA/.test(out));
+  });
+}
 if (K.findKit()) {
   t("teaching a resource with screenshots: aprender_recurso -> the webview shows those screenshots", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aprender-")); const caps = path.join(dir, "caps"); fs.mkdirSync(caps);
@@ -429,6 +466,21 @@ if (K.findKit()) {
     assert(rec.recorridos[0].id === "completo" && rec.recorridos.every((x) => html.includes(JSON.stringify(x.nombre).slice(1, -1)) || html.includes(x.nombre)), "the names are the ones in the HTML");
     assert(/case 'resultado'/.test(html) && /con casos UAT vinculados/.test(r.stdout));
   });
+  const kitVoz = path.join(K.findKit(), "voz", "agregar_voz.js");
+  if (fs.existsSync(kitVoz)) t("voice copy: simulator -> draft narration -> <base>-simulador-voz.html; the simulator is not touched and the narration is not overwritten", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "demo-voz-")); const out = path.join(dir, "SOW-x-v1.0-simulador.html");
+    const r = spawnSync("node", [path.join(__dirname, "..", "sow_a_demo.js"), path.join(__dirname, "demo-pago-fixture.json"), out], { encoding: "utf8" });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    const antes = fs.readFileSync(out, "utf8"); const narr = path.join(dir, "SOW-x-v1.0-narracion.json"); const voz = path.join(dir, "SOW-x-v1.0-simulador-voz.html");
+    const d = spawnSync("node", [path.join(__dirname, "..", "sow_a_narracion.js"), path.join(__dirname, "demo-pago-fixture.json"), out, narr], { encoding: "utf8" });
+    assert.strictEqual(d.status, 0, d.stdout + d.stderr);
+    const v = spawnSync("node", [kitVoz, out, narr, voz], { encoding: "utf8" });
+    assert.strictEqual(v.status, 0, v.stdout + v.stderr); assert(/0 errores/.test(v.stdout));
+    assert(fs.readFileSync(voz, "utf8").includes("window.NARRACION") && fs.readFileSync(out, "utf8") === antes);
+    const otra = spawnSync("node", [path.join(__dirname, "..", "sow_a_narracion.js"), path.join(__dirname, "demo-pago-fixture.json"), out, narr], { encoding: "utf8" });
+    assert.notStrictEqual(otra.status, 0, "an existing narration is never overwritten without --forzar");
+  });
+  else console.log("skip voice copy: the jelou-demo-whatsapp kit in use has no voz/agregar_voz.js");
 } else console.log("skip real build: plugin jelou-demos-whatsapp not installed");
 console.log(`\n${n} demo tests passed` + (failed ? `, ${failed} FAILED` : ""));
 process.exit(failed ? 1 : 0);
