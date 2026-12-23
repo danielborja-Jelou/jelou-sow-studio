@@ -621,6 +621,34 @@ if (!prek || arr(cr.hitos).length) {
   });
 }
 
+// ---------- 18b. optional commercial input (entrada_comercial: Comercial's offer + Comercial's Diio) ----------
+// Not always received. The presales SOW stays the base (scope lock): what the offer excludes and the flows still contain,
+// or what Comercial's meeting adds, is a question (cambios_respecto_preventa / ampliaciones), never a silent change.
+{
+  const ec = sow.entrada_comercial;
+  if (ec && typeof ec === "object") {
+    const of = ec.oferta || null, dc = ec.diio_comercial || null;
+    if (!of && !dc) warn("COMERCIAL", "entrada_comercial", "entrada_comercial has neither oferta nor diio_comercial: remove it or say which source was used.");
+    if (of && !of.documento) warn("COMERCIAL", "entrada_comercial.oferta", "Missing documento (file name of the commercial offer).");
+    if (dc && !dc.fecha) warn("COMERCIAL", "entrada_comercial.diio_comercial", "Missing fecha of Comercial's meeting.");
+    // prices of the offer are never copied into sow.json (they would leak into the client documents)
+    walk(ec, "entrada_comercial", (s, path) => { if (/(?:US?\$|USD)\s?\d|\$\s?\d/.test(s)) warn("COMERCIAL", path, `Prices from the offer are not copied into sow.json: "${s.slice(0, 60)}".`); });
+    const qIds = new Set(arr(sow.preguntas_abiertas).map((q) => q.id));
+    const covered = (t) => arr(sow.cambios_respecto_preventa).some((c) => norm(`${c.tema} ${c.preventa} ${c.diio}`).includes(t) && qIds.has(c.pregunta));
+    if (of) arr(of.no_incluye).forEach((x, i) => {
+      const terms = arr(typeof x === "object" ? x.terminos : [x]).map(norm).filter(Boolean);
+      for (const t of terms) for (const { s: txt, path } of includedText) {
+        if (!norm(txt).includes(t)) continue;
+        if (/no incluye|fuera de alcance|no aplica|sin |sujeto a evaluaci/i.test(txt)) continue;
+        if (covered(t)) continue;
+        warn("COMERCIAL", path, `The commercial offer excludes "${t}" (entrada_comercial.oferta.no_incluye[${i}]) but it appears in: "${txt.slice(0, 90)}…". Confirm it: add a cambios_respecto_preventa row with its question (the presales SOW stays the base until it is answered).`);
+        break;
+      }
+    });
+    arr(ec.oportunidades).forEach((o, i) => { if (!o || !o.descripcion) warn("COMERCIAL", `entrada_comercial.oportunidades[${i}]`, "Opportunity without descripcion."); });
+  }
+}
+
 // ---------- 19. open questions ----------
 {
   const seenQ = new Set();
@@ -630,6 +658,20 @@ if (!prek || arr(cr.hitos).length) {
     if (!q.pregunta) err("QUESTION", w, `${q.id || i}: empty question.`);
     if (q.audiencia && !["cliente", "interna", "comercial"].includes(q.audiencia)) err("QUESTION", w, `${q.id}: audiencia must be cliente | interna | comercial.`);
     if (q.ampliacion && !C.ampliaciones(sow).some((a) => a.id === q.ampliacion)) err("REF", w, `${q.id}: ampliacion "${q.ampliacion}" does not exist.`);
+    if (q.ambito && !["negocio", "tecnico", "tecnica"].includes(C.normTxt(q.ambito))) err("QUESTION", w, `${q.id}: ambito must be negocio | tecnico.`);
+  });
+  // ámbito of the client questions: business ones go to the deck and the client faltantes, technical ones to the TI document
+  const cq = C.preguntasCliente(sow);
+  const inferred = cq.filter((q) => C.ambitoPregunta(q).inferido);
+  if (inferred.length) {
+    const nT = inferred.filter((q) => C.ambitoPregunta(q).ambito === "tecnico").length;
+    warn("AMBITO", "preguntas_abiertas", `${inferred.length} client question(s) without ambito: deduced by keywords (${inferred.length - nT} negocio, ${nT} tecnico). Confirm with "ambito": "negocio" | "tecnico" (${inferred.slice(0, 8).map((q) => q.id || "?").join(", ")}${inferred.length > 8 ? "…" : ""}).`);
+  }
+  // mixed questions: warn when the technical half would reach the business meeting (ámbito negocio) or the business half would be hidden
+  // in the TI document (ámbito deduced as tecnico). An explicit "tecnico" is trusted.
+  cq.forEach((q) => {
+    const a = C.ambitoPregunta(q);
+    if (C.preguntaMixta(q) && (a.ambito === "negocio" || a.inferido)) warn("AMBITO", `preguntas_abiertas[${arr(sow.preguntas_abiertas).indexOf(q)}]`, `${q.id || "?"}: mixes a business and a technical question; split it in two (business part to the meeting, technical part to the TI document).`);
   });
 }
 
