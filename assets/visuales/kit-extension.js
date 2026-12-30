@@ -39,6 +39,12 @@
     '.x-dark{display:block;margin:12px 14px;padding:13px;text-align:center;border-radius:14px;background:#111827;color:#fff;font:600 14px Manrope,system-ui}',
     '.x-price{display:flex;justify-content:space-between;align-items:baseline;padding:10px 14px 2px;background:#fff}.x-price b{font-size:18px}.x-price span{font-size:17px;font-weight:700}',
     '.x-btn{display:block;margin:10px 12px;padding:11px;text-align:center;border-radius:10px;border:1.5px solid var(--x,#00b3c7);color:var(--x,#00b3c7);font:600 13px Manrope,system-ui;background:#fff}',
+    // marcas del recorrido completo: dónde se divide la conversación (naranja), dónde termina un camino (gris) y por dónde sigue (morado).
+    // El kit de jelou-demo-whatsapp ya las trae; quedan aquí, con el mismo aspecto, para kits anteriores
+    '.bscene.bifurcacion,.bscene.camino,.bscene.fin-camino{border-radius:12px;line-height:1.4;padding:8px 12px}',
+    '.bscene.bifurcacion{border:2px solid #e8590c;color:#a63c06;background:#fff4e6;margin-top:16px}',
+    '.bscene.camino{border:1.5px dashed #7048e8;color:#5f3dc4;background:#f3f0ff}',
+    '.bscene.fin-camino{border:1.5px solid #adb5bd;color:#495057;background:#f1f3f5;margin-bottom:12px}',
     '.x-res{display:flex;flex-direction:column;align-items:center;gap:10px;padding:34px 24px;text-align:center;font-family:Manrope,sans-serif}.x-res .ic{width:76px;height:76px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 38px/1 system-ui}.x-res.err .ic{background:#e5484d}.x-res.ok .ic{background:#1daa61}.x-res h3{margin:6px 0 0;font-size:22px}.x-res p{margin:0;color:#576a78;font-size:14.5px;max-width:270px}'
   ].join('\n');
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);

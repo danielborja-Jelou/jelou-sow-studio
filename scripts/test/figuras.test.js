@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 const { buildFigureSet, MAX_FIG } = require('../lib/figuras');
-const { validateGraph, renderDiagramPng } = require('../lib/diagram');
+const { validateGraph, renderDiagramPng, renderDiagramSvg } = require('../lib/diagram');
 
 const OUT = path.join(__dirname, 'out');
 fs.mkdirSync(OUT, { recursive: true });
@@ -62,6 +62,26 @@ t('a small flow (example R1) stays a single figure; dividir_diagrama:false is re
   assert(set.general && set.general.id === 'FG', 'diagrama_general stays');
   const s = JSON.parse(JSON.stringify(fixture)); s.agentes[0].dividir_diagrama = false;
   assert.strictEqual(buildFigureSet(s).porAgente.F1.length, 1);
+});
+t('the shared figure is called handoff only when the flow has an advisor', () => {
+  const last = (s) => { const f = buildFigureSet(s).porAgente.F1; return f[f.length - 1]; };
+  assert.strictEqual(last(fixture).nombre, 'Handoff común');
+  const s = JSON.parse(JSON.stringify(fixture));
+  s.agentes[0].pasos.forEach((p) => { if (p.tipo === 'asesor') { p.tipo = 'fin'; p.diagrama = 'Fin: datos guardados'; p.siguiente = []; } });
+  const f = last(s);
+  assert(f.nombre === 'Cierres comunes' && / · Cierres comunes$/.test(f.titulo) && !/asesor|handoff/i.test(f.caption), f.titulo + ' | ' + f.caption);
+});
+t('an exit that continues in another flow is drawn as that continuation, not as «Fin»', () => {
+  const s = JSON.parse(JSON.stringify(fixture));
+  s.agentes[0].pasos.forEach((p) => { if (p.tipo === 'fin') p.diagrama = 'Continúa en Flujo_2: Pago'; });
+  const ends = [].concat(...buildFigureSet(s).porAgente.F1.filter((f) => f.tipo === 'etapa').map((f) => f.spec.pasos.filter((p) => p.tipo === 'fin').map((p) => p.diagrama)));
+  assert(ends.length && ends.every((d) => d === 'Continúa en Flujo_2: Pago'), ends.join(' | '));
+});
+t('a second entry with an arrow that skips layers does not cut the diagram', () => {
+  const p = (id, to) => ({ id, tipo: to.length ? 'mensaje' : 'fin', diagrama: 'Paso ' + id, siguiente: to.map((a) => ({ a })) });
+  const spec = { fragmento: true, pasos: [p('A', ['B']), p('B', ['C']), p('C', ['D']), p('D', ['E']), p('E', ['G']), p('G', []), p('Z', ['C', 'G'])] };
+  const r = renderDiagramSvg(spec), svg = typeof r === 'string' ? r : r.svg;
+  assert(!/NaN|undefined/.test(svg), 'positions without a value');
 });
 t('fragment validation: link nodes without exits and several entries are valid', () => {
   const spec = { fragmento: true, pasos: [{ id: '@de', tipo: 'enlace', diagrama: 'Viene de F1.2', siguiente: [{ a: 'A' }] }, { id: 'A', tipo: 'mensaje', diagrama: 'x', siguiente: [{ a: '@a' }] }, { id: '@a', tipo: 'enlace', diagrama: 'Continúa en F1.4', siguiente: [] }] };

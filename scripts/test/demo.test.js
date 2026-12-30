@@ -317,17 +317,66 @@ const sowRecorridos = () => ({
   const r = buildGuion(sowRecorridos()); const g = r.guion; const J = (re) => g.journeys.find((j) => re.test(j.nombre));
   const idsOk = (j) => { const ids = new Set(j.pasos.map((p) => p.id).filter(Boolean)); return j.pasos.every((p) => (!p.ir || ids.has(p.ir)) && arr2(p).every((b) => !b.ir || ids.has(b.ir))); };
   const arr2 = (p) => [...(p.botones || []), ...(p.secciones || []).flatMap((s) => s.filas || [])];
-  t("recorridos: the complete journey goes first, joins the chained flows and sends off-path options to a notice naming their own journey", () => {
+  const marcas = (j) => j.pasos.filter((p) => p.tipo === "sistema" && ["bifurcacion", "camino", "fin-camino"].includes(p.estilo)).map((p) => ({ e: p.estilo, t: p.texto }));
+  t("recorridos: the complete journey goes first, joins the chained flows and carries every branch, each one marked", () => {
     const c = g.journeys[0];
     assert.strictEqual(c.id, "completo"); assert.strictEqual(c.nombre, "F1 a F2 · Recorrido completo: Bienvenida y términos → Pedido");
     assert(c.pasos.some((p) => /¿Aceptas los términos/.test(p.cuerpo || "")) && c.pasos.some((p) => /¿Confirmas tu pedido/.test(p.cuerpo || "")), "both flows in one conversation");
     assert(idsOk(c), "every ir exists");
-    const fins = c.pasos.filter((p) => p.tipo === "fin").map((p) => p.texto);
-    assert(fins.includes("Fin: pedido confirmado"), fins.join(" | "));
-    assert(fins.some((x) => /propio recorrido en la lista: «F1 · Bienvenida y términos · No acepto»/.test(x)) && fins.some((x) => /«F2 · Pedido · Hablar con un asesor»/.test(x)), fins.join(" | "));
-    const terminos = c.pasos.find((p) => p.tipo === "botones" && /¿Aceptas/.test(p.cuerpo)); const pi = terminos.principal || 0;
-    assert(terminos.botones[pi].titulo === "Acepto" && /^completo_otra_/.test(terminos.botones[1 - pi].ir));
+    const m = marcas(c);
+    // una por elección o decisión, en el orden de la conversación (el documento se revisa antes que el plan), con quién decide y el camino que se ve primero
+    assert.deepStrictEqual(m.filter((x) => x.e === "bifurcacion").map((x) => x.t), [
+      "Bifurcación 1 · decide la persona. Camino «No acepto»",
+      "Bifurcación 2 · decide el sistema: ¿Los datos del documento coinciden con el registro del titular en el sistema de la entidad? Camino «no coincide»",
+      "Bifurcación 3 · decide la persona: ¿Qué plan eligió? Camino «plan premium»",
+      "Bifurcación 4 · decide la persona. Camino «Hablar con un asesor»"]);
+    // cada bifurcación: marca, camino hasta su fin, marca de fin, y la marca del camino que sigue
+    assert.deepStrictEqual(m.map((x) => x.e), [].concat(...[1, 2, 3, 4].map(() => ["bifurcacion", "fin-camino", "camino"])));
+    const terminos = c.pasos.find((p) => p.tipo === "botones" && /¿Aceptas/.test(p.cuerpo)); const ix = (id) => c.pasos.findIndex((p) => p.id === id);
+    const bNo = terminos.botones.find((b) => b.titulo === "No acepto"), bSi = terminos.botones.find((b) => b.titulo === "Acepto");
+    assert.strictEqual(terminos.botones[terminos.principal].titulo, "No acepto", "the path that ends is seen first");
+    assert(/^Bifurcación 1/.test(c.pasos[ix(bNo.ir)].texto) && ix(bSi.ir) > ix(bNo.ir) && c.pasos[ix(bSi.ir) - 1].texto === "Acepto", "each button goes to the start of its own path");
+    assert.strictEqual(c.pasos.filter((p) => p.tipo === "fin").length, 1); assert.strictEqual(c.pasos[c.pasos.length - 1].texto, "Fin: pedido confirmado");
+    // el resultado se ve dentro del formulario: cada camino lo vuelve a mostrar con el suyo
+    const forms = c.pasos.filter((p) => p.webview); assert.strictEqual(new Set(forms.map((p) => p.webview)).size, 3);
+    assert(forms.some((p) => !g.webviews[p.webview].exito) && /Plan Premium/.test(JSON.stringify(g.webviews[forms[1].webview])));
+    assert(!r.avisos.some((x) => /recorrido completo no muestra/.test(x)), "nothing left out");
+    assert(c.puntos.some((x) => /^Bifurcación 1 · decide la persona en «Términos»\. Caminos: «No acepto» · «Acepto»$/.test(x)));
+    assert.deepStrictEqual(r.recorridosUat.recorridos[0].uat, ["UAT-01.1", "UAT-01.2", "UAT-02.1"], "the complete journey shows both options of each button");
     const sinCadena = buildGuion(load("demo-pago-fixture.json")).guion; assert(!sinCadena.journeys.some((j) => j.id === "completo"), "no chain (continua_en): no complete journey");
+  });
+  t("recorridos: a path that ends in another flow continues there; what was seen is named, not repeated; what is missing is warned", () => {
+    const s = sowRecorridos(); const f1 = s.agentes[0].pasos; f1.find((p) => p.id === "PF2").diagrama = "Ver Flujo F3";
+    s.agentes.push({ id: "F3", nombre: "Flujo_3: Premium", entrada: "inbound", pasos: [
+      { id: "A0", tipo: "usuario", mensaje: "Quiero el plan premium", siguiente: [{ a: "A1" }] },
+      { id: "A1", tipo: "mensaje", etapa: "Llamada", mensaje: "¿A qué hora te llamamos?", siguiente: [{ a: "A2" }] },
+      { id: "A2", tipo: "usuario", mensaje: "10:00", siguiente: [{ a: "A3" }] },
+      { id: "A3", tipo: "decision", diagrama: "¿Es una hora de atención?", siguiente: [{ a: "A4", si: "sí" }, { a: "A5", si: "no" }] },
+      { id: "A4", tipo: "mensaje", etapa: "Cita", mensaje: "Te llamamos a esa hora.", siguiente: [{ a: "AF" }] },
+      { id: "A5", tipo: "mensaje", etapa: "Fuera de hora", mensaje: "A esa hora no atendemos.", botones: ["Otra hora", "Asesor"], siguiente: [{ a: "A1", si: "Otra hora" }, { a: "A6", si: "Asesor" }] },
+      { id: "A6", tipo: "asesor", diagrama: "Pasa a un asesor", siguiente: [] }, { id: "AF", tipo: "fin", diagrama: "Fin", siguiente: [] }] },
+    { id: "F4", nombre: "Flujo_4: Recordatorio", entrada: "outbound", pasos: [
+      { id: "R1", tipo: "mensaje", etapa: "Recordatorio", mensaje: "Hoy te llamamos.", botones: ["Entendido"], siguiente: [{ a: "RF" }] }, { id: "RF", tipo: "fin", diagrama: "Fin", siguiente: [] }] });
+    const sin = buildGuion(JSON.parse(JSON.stringify(s))); const aviso = sin.avisos.find((x) => /recorrido completo no muestra/.test(x)) || "";
+    assert(/F4\.R1 \(Recordatorio\)/.test(aviso) && !/F3\./.test(aviso.replace(/F3\.A0 \([^)]*\)/, "")), aviso);
+    s.demo = { completo: { persona: "el cliente", despues: { F3: "F4" } }, pasos: { P5: { decide: "el registro de la entidad" }, A2: { alternos: { no: "23:00" } } } };
+    const x = buildGuion(s); const c = x.guion.journeys[0]; const m = marcas(c); assert(idsOk(c));
+    assert.strictEqual(c.nombre, "F1 a F4 · Recorrido completo: Bienvenida y términos → Pedido");
+    assert(m.some((y) => /^Bifurcación 2 · decide el registro de la entidad: /.test(y.t)) && m.some((y) => y.t === "Bifurcación 1 · decide el cliente. Camino «No acepto»"));
+    assert(m.some((y) => /^Bifurcación 3\.1 · decide el sistema: ¿Es una hora de atención\? Camino «no»$/.test(y.t)), "a branch inside a branch is numbered 3.1");
+    const h = c.pasos.filter((p) => p.tipo === "usuario").map((p) => p.texto); assert(h.indexOf("23:00") >= 0 && h.indexOf("23:00") < h.indexOf("10:00"), "each path writes its own text");
+    assert(m.some((y) => /^Después, Flujo 4: Recordatorio\.$/.test(y.t)) && c.pasos.some((p) => p.tipo === "plantilla" && /Hoy te llamamos/.test(p.cuerpo)), "the flow that starts afterwards");
+    assert(m.some((y) => /«Otra hora» vuelve a «Llamada»/.test(y.t)), "an option that goes back says where");
+    assert.strictEqual(c.pasos.filter((p) => /¿A qué hora te llamamos/.test(p.texto || "")).length, 1, "nothing is repeated");
+  });
+  t("recorridos: every system alternate is listed; a cap set in the SOW warns with the names it leaves out", () => {
+    const s = sowRecorridos(); const p = s.agentes[0].pasos; const d = p.find((x) => x.id === "P5");
+    for (let i = 1; i <= 10; i++) { d.siguiente.push({ a: `E${i}`, si: `motivo ${i}` }); p.push({ id: `E${i}`, tipo: "mensaje", etapa: "Error", mensaje: `Aviso del motivo ${i}.`, siguiente: [{ a: "PF" }] }); }
+    const libre = buildGuion(JSON.parse(JSON.stringify(s))); const alt = (x) => x.guion.journeys.filter((j) => /^f1_alt\d+$/.test(j.id)).length;
+    assert(alt(libre) >= 11, `alternates: ${alt(libre)}`); for (let i = 1; i <= 10; i++) assert(libre.guion.journeys.some((j) => j.nombre.endsWith(`: motivo ${i}`)), `motivo ${i}`);
+    assert(!libre.avisos.some((x) => /por el tope/.test(x)));
+    s.demo = { max_alternos: 5 }; const corto = buildGuion(s); assert.strictEqual(alt(corto), 5);
+    assert(corto.avisos.some((x) => /no salen en la lista por el tope .*: motivo 10»/.test(x)), "says which ones were left out");
   });
   t("recorridos: a decision the person takes with a button is its own journey, with that button as the auto-played option", () => {
     const j = J(/^F1 · Bienvenida y términos · No acepto$/); assert(j, g.journeys.map((x) => x.nombre).join(" | "));
@@ -345,7 +394,7 @@ const sowRecorridos = () => ({
     assert(campos.some((b) => b.valor === "0912345678") && campos.some((b) => /☑/.test(b.valor)) && bloques.some((b) => b.tipo === "opciones" && b.titulo === "Plan"));
     assert(w.exito && /Tus datos/.test(w.exito.texto) && w.exito.titulo !== "Listo", "the confirmation names the form");
     const alt = J(/no coincide$/); const wv = alt.pasos.find((p) => p.webview).webview; const we = g.webviews[wv];
-    assert(/_error$/.test(wv) && !we.exito, "failing path: no success screen");
+    assert(/_error_no_coincide$/.test(wv) && !we.exito, "failing path: no success screen");
     const ultima = we.pantallas[we.pantallas.length - 1].bloques.find((b) => b.tipo === "resultado"); assert(ultima && ultima.estado === "error" && /No coincide/.test(ultima.texto));
     assert(!g.webviews[main.pasos.find((p) => p.tipo === "cta_url").webview].pantallas.some((p) => p.bloques.some((b) => b.tipo === "resultado")), "the success path keeps its ✓");
     const prem = J(/plan premium$/); const wp = g.webviews[prem.pasos.find((p) => p.webview).webview];
@@ -381,7 +430,7 @@ const sowRecorridos = () => ({
     assert.deepStrictEqual(rec.recorridos.map((x) => x.n), g.journeys.map((_, i) => String(i + 1).padStart(2, "0")));
     assert(rec.recorridos[0].id === "completo" && rec.recorridos.every((x, i) => x.nombre === g.journeys[i].nombre && Array.isArray(x.uat)));
     const por = Object.fromEntries(rec.recorridos.map((x) => [x.id, x.uat]));
-    assert.deepStrictEqual(por.f1, ["UAT-01.1"]); assert.deepStrictEqual(por.f2, []); assert.deepStrictEqual(por.completo, ["UAT-01.1"]);
+    assert.deepStrictEqual(por.f1, ["UAT-01.1"]); assert.deepStrictEqual(por.f2, []); assert.deepStrictEqual(por.completo, ["UAT-01.1", "UAT-01.2", "UAT-02.1"], "both options of each button are in the complete journey");
     assert(!JSON.stringify(rec).includes("UAT-02.2"), "a case with no explicit relation is not linked");
     assert.deepStrictEqual(rec.sin_recorrido, { "UAT-03.": "Se prueba fuera del chat (reportes)" });
     assert.deepStrictEqual(buildGuion(load("demo-pago-fixture.json")).recorridosUat.sin_recorrido, {}, "sin_recorrido only with data from the SOW");

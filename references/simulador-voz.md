@@ -65,7 +65,7 @@ Record the sources used in `_fuentes` and remove `_borrador`.
 
 ## Delivery
 Two files: the simulator and its voice copy. The voice copy never replaces the simulator. Explain how to use it:
-- «Recorrido guiado con voz» narrates the complete journey;
+- «Recorrido guiado con voz» narrates the complete journey, with every branch announced;
 - «Voz: sí» narrates any journey;
 - «Negocio | Técnica» chooses the narration;
 - «Pausar voz» (key P);

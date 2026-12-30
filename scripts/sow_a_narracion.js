@@ -120,7 +120,8 @@ function borrador(sow, G) {
       if (r.tecnico) { n.tecnico[clave] = r.tecnico; tec++; }
     };
     pasos.forEach((p, i) => {
-      poner("s" + i, p.nota);
+      // Las marcas de bifurcación del recorrido completo se leen con su texto: la nota del panel es igual en todas
+      if (p.tipo === "sistema" && /^(bifurcacion|camino|fin-camino)$/.test(p.estilo || "")) { n.pasos["s" + i] = punto(limpio(p.texto).replace(" · ", ": ")); neg++; } else poner("s" + i, p.nota);
       const wid = p.webview || (arr(p.botones).find((b) => b.webview) || {}).webview;
       const fid = p.flow || (arr(p.botones).find((b) => b.flow) || {}).flow;
       const w = wid && (G.webviews || {})[wid], fl = fid && (G.flows || {})[fid];

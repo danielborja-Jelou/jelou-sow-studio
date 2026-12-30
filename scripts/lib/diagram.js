@@ -280,6 +280,8 @@ function layoutDiagram(spec) {
   for (const n of nodes) { const it = itemOf.get(n.id); if (it.layer === 0) { layers[0].push(it); placed.add(it); } }
   for (let l = 0; l < L - 1; l++) for (const it of layers[l]) for (const c of it.down) if (!placed.has(c)) { placed.add(c); layers[c.layer].push(c); }
   for (const n of nodes) { const it = itemOf.get(n.id); if (!placed.has(it)) { placed.add(it); layers[it.layer].push(it); } }
+  // los ficticios de una fuente que no está en la primera capa se colocan ahora (si no, quedan sin posición y el diagrama sale cortado)
+  for (let l = 0; l < L - 1; l++) for (const it of layers[l]) for (const c of it.down) if (!placed.has(c)) { placed.add(c); layers[c.layer].push(c); }
   const pos = (arr, it) => (arr.length > 1 ? arr.indexOf(it) / (arr.length - 1) : 0.5);
   const sortBary = (l, dir) => {
     const arr = layers[l];

@@ -170,7 +170,7 @@ function assemble(agent, ai, an, groups, titleBase) {
   const where = new Map();                          // paso -> {g: índice de grupo | 'H'}
   groups.forEach((g, i) => g.ids.forEach((id) => where.set(id, i)));
   an.S.forEach((id) => where.set(id, 'H'));
-  const figName = (w) => (w === 'H' ? 'Handoff común' : groups[w].name);
+  const figName = (w) => (w === 'H' ? (pasos.some((p) => p.tipo === 'asesor') ? 'Handoff común' : 'Cierres comunes') : groups[w].name);
   const figRef = (w) => (w === 'H' ? hFig : gFig[w]);
   const reachesAsesor = (id, seen = new Set()) => {
     if (seen.has(id)) return false; seen.add(id);
@@ -197,7 +197,12 @@ function assemble(agent, ai, an, groups, titleBase) {
         else if (w === 'H') {
           const kind = reachesAsesor(e.a) ? 'asesor' : 'fin';
           if (kind === 'asesor') { addExtra({ id: '@asesor', tipo: 'asesor', diagrama: asesorText, siguiente: [] }); push('@asesor', e.si); }
-          else { addExtra({ id: '@fin', tipo: 'fin', diagrama: 'Fin', siguiente: [] }); push('@fin', e.si); }
+          else {
+            // si la salida lleva directo a la continuación en otro flujo, se dibuja esa continuación y no un «Fin»
+            const dest = an.byId.get(e.a), sigue = dest && dest.tipo === 'fin' && /^contin[uú]a en/i.test(clean(dest.diagrama || ''));
+            const nid = sigue ? '@fin:' + e.a : '@fin';
+            addExtra({ id: nid, tipo: 'fin', diagrama: sigue ? clean(dest.diagrama) : 'Fin', siguiente: [] }); push(nid, e.si);
+          }
         } else if (w != null) {
           addExtra({ id: '@a:' + w, tipo: 'enlace', diagrama: `Continúa en ${figRef(w)} · ${shortName(figName(w))}`, siguiente: [] });
           push('@a:' + w, e.si);
@@ -272,9 +277,10 @@ function assemble(agent, ai, an, groups, titleBase) {
       if (an.pred.get(id).some((u) => !an.S.has(u)) && !an.pred.get(id).some((u) => an.S.has(u))) entryTargets.push(id);
     }
     const entry = { id: '@desde', tipo: 'enlace', diagrama: 'Desde cualquier etapa del flujo', siguiente: entryTargets.map((t) => ({ a: t })) };
-    const t = `${hFig} · Handoff común`;
+    const nomH = ids.some((id) => an.byId.get(id).tipo === 'asesor') ? 'Handoff común' : 'Cierres comunes';
+    const t = `${hFig} · ${nomH}`;
     figs.push({
-      id: hFig, tipo: 'handoff', titulo: t, nombre: 'Handoff común', pasos: ids.slice(),
+      id: hFig, tipo: 'handoff', titulo: t, nombre: nomH, pasos: ids.slice(),
       spec: { titulo: t, pasos: [entry, ...nodes.values()], leyendas, fragmento: true, ancho: ANCHO },
     });
   }
@@ -418,7 +424,7 @@ function buildFigureSet(sow) {
     list.forEach((f) => {
       f.agenteId = id;
       f.nodos = f.spec.pasos.length;
-      f.caption = f.tipo === 'unica' ? `Figura ${f.id}. ${nombre}${fase ? ' — ' + fase : ''}.` : `Figura ${f.id}. ${nombre}: ${f.tipo === 'general' ? 'visión general por etapas' : f.tipo === 'handoff' ? 'handoff común (derivación a asesor y salidas de error)' : 'detalle de «' + f.nombre + '»'}.`;
+      f.caption = f.tipo === 'unica' ? `Figura ${f.id}. ${nombre}${fase ? ' — ' + fase : ''}.` : `Figura ${f.id}. ${nombre}: ${f.tipo === 'general' ? 'visión general por etapas' : f.tipo === 'handoff' ? (f.nombre === 'Cierres comunes' ? 'cierres comunes a varias etapas' : 'handoff común (derivación a asesor y salidas de error)') : 'detalle de «' + f.nombre + '»'}.`;
     });
     porAgente[id] = list;
     figuras.push(...list);

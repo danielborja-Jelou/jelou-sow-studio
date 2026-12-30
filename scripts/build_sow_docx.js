@@ -132,7 +132,7 @@ for (const ag of agents) {
   const figs = figSet.porAgente[String(ag.id)] || [];
   if (figs.length > 1) {
     const det = figs.filter((f) => f.tipo === "etapa"), ho = figs.find((f) => f.tipo === "handoff");
-    add(text(`El flujo tiene ${arr(ag.pasos).length} pasos y se presenta por partes para que sea legible: una visión general (${figs[0].id}), el detalle de cada etapa (${det.map((f) => f.id).join(", ")})${ho ? ` y el handoff común (${ho.id}), donde se resumen la derivación a un asesor y las salidas de error compartidas por varias etapas` : ""}. Los recuadros punteados indican en qué figura continúa o de cuál viene el flujo.`));
+    add(text(`El flujo tiene ${arr(ag.pasos).length} pasos y se presenta por partes para que sea legible: una visión general (${figs[0].id}), el detalle de cada etapa (${det.map((f) => f.id).join(", ")})${ho ? ` ${ho.nombre === 'Cierres comunes' ? `y los cierres comunes a varias etapas (${ho.id})` : `y el handoff común (${ho.id}), donde se resumen la derivación a un asesor y las salidas de error compartidas por varias etapas`}` : ""}. Los recuadros punteados indican en qué figura continúa o de cuál viene el flujo.`));
   }
   figs.forEach((f) => {
     figBlock(f, ag.nombre);

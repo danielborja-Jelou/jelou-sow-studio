@@ -7,7 +7,8 @@
 // Principios (ver references/simulador-visual.md):
 //  - Fiel al SOW: un recorrido por flujo con las ramas que elige la persona DENTRO del chat (botones con `ir`, reintentos incluidos);
 //    cada opción que la persona elige con un botón y lleva a otro lado tiene además su propio recorrido; las ramas que decide el sistema
-//    salen como recorridos alternos. Si hay flujos encadenados (continua_en), el «Recorrido completo» va primero y los une de punta a punta.
+//    salen como recorridos alternos. Si hay flujos encadenados (continua_en), el «Recorrido completo» va primero y los une de punta a punta,
+//    con TODAS sus bifurcaciones marcadas: en cada una se ve un camino hasta su fin y después el otro (completoConRamas).
 //  - Nombres completos (nunca cortados) y, debajo del título, el flujo, las historias y los casos UAT del recorrido. Junto al HTML se
 //    escribe <base>-recorridos-uat.json para plan_uat.py --recorridos (skill jelou-implementaciones); solo vínculos explícitos del SOW.
 //  - Formularios en webview con sus campos y datos de ejemplo coherentes; si el paso falla, la pantalla final es la ✕ roja, nunca el ✓.
@@ -270,10 +271,24 @@ function buildGuion(sow, opts = {}) {
     }
     return vid;
   }
+  // Variante de una vista web con opciones a la vista (bloque «chips»): queda marcada la opción que da nombre al camino, y la confirmación la nombra
+  function webviewConChip(id, etiqueta) {
+    const w = webviews[id]; if (!w || !norm(etiqueta)) return id;
+    const ix = (b) => (b.tipo === "chips" ? arr(b.opciones).findIndex((o) => norm(typeof o === "string" ? o : o.titulo) === norm(etiqueta)) : -1);
+    const b0 = arr(w.pantallas).flatMap((p) => arr(p.bloques)).find((b) => ix(b) >= 0); if (!b0 || (b0.seleccion || 0) === ix(b0)) return id;
+    const vid = `${id}__${slug(etiqueta).slice(0, 30)}`;
+    if (!webviews[vid]) {
+      const c = JSON.parse(JSON.stringify(w)); const antes = b0.opciones[b0.seleccion || 0];
+      for (const p of c.pantallas) for (const b of arr(p.bloques)) if (ix(b) >= 0) b.seleccion = ix(b);
+      if (c.exito && c.exito.texto) c.exito.texto = c.exito.texto.split(`«${typeof antes === "string" ? antes : antes.titulo}»`).join(`«${etiqueta}»`);
+      webviews[vid] = c;
+    }
+    return vid;
+  }
   // Variante del webview para un recorrido en que el paso FALLA: las mismas pantallas y, al final, la ✕ roja con el motivo; nunca la confirmación ✓
   // (regla A6). Los productos Jelou (biometría, firma…) usan su propio resultado «rechazado».
   function webviewConError(id, motivo) {
-    const w = webviews[id]; if (!w) return id; const eid = `${id}_error`;
+    const w = webviews[id]; if (!w) return id; const eid = `${id}_error_${slug(motivo).slice(0, 30)}`;
     if (!webviews[eid]) {
       const c = JSON.parse(JSON.stringify(w)); const m = mock(motivo || "no se pudo completar"); const texto = m.charAt(0).toUpperCase() + m.slice(1);
       if (c.producto) c.resultado = "rechazado";
@@ -397,20 +412,48 @@ function buildGuion(sow, opts = {}) {
     return out;
   }
 
+  // Pasos de un flujo con el prefijo «<flujo>__» y `_de` = su flujo, para unirlo a otros sin que choquen los ids
+  const pasosSueltos = (d) => arr(d.pasos).map((s) => stepOf(d, s)).map((s) => ({ ...s, id: `${d.id}__${s.id}`, siguiente: arr(s.siguiente).map((e) => ({ ...e, a: `${d.id}__${e.a}` })), _de: d.id }));
   // Nodos de una cadena de flujos: el final de cada flujo (el que dice «continúa», o el último) pasa a la entrada del siguiente.
   // Los pasos de los flujos siguientes llevan el prefijo «<flujo>__» y `_de` = su flujo.
   function nodosCadena(cad) {
     let pasos = arr(cad[0].pasos).map((s) => stepOf(cad[0], s)); let prev = pasos;
     for (const d of cad.slice(1)) {
-      const pre = (id) => `${d.id}__${id}`;
-      const dpasos = arr(d.pasos).map((s) => stepOf(d, s)).map((s) => ({ ...s, id: pre(s.id), siguiente: arr(s.siguiente).map((e) => ({ ...e, a: pre(e.a) })), _de: d.id }));
+      const dpasos = pasosSueltos(d);
       const entrada = dpasos.find((s) => s.tipo !== "usuario") || dpasos[0];
       const fines = prev.filter((s) => s.tipo === "fin" || !arr(s.siguiente).length);
-      const fin = fines.find((s) => /contin/i.test(`${s.diagrama || ""}`)) || fines[fines.length - 1];
+      // el fin que enlaza es el que dice que continúa EN el flujo siguiente («Continúa en Flujo_3»); si ninguno lo nombra, el primero que dice «continúa»
+      const claves = [d.id, String(d.nombre || "").split(":")[0]].map((k) => norm(k)).filter(Boolean);
+      const nombra = (s) => { const tx = ` ${norm(s.diagrama || "")} `; return claves.some((k) => tx.includes(` ${k} `)); };
+      const sigue = (s) => /contin/i.test(`${s.diagrama || ""}`);
+      const fin = fines.find((s) => sigue(s) && nombra(s)) || fines.find(sigue) || fines[fines.length - 1];
+      marcarFinesDeRama(prev, fines.filter((s) => s !== fin && sigue(s) && /flujo[_ ]?\d|\bF\d+\b/i.test(`${s.diagrama || ""}`)));
       if (fin && entrada) { fin.tipo = "router"; fin.siguiente = [{ a: entrada.id }]; }
       pasos = [...pasos, ...dpasos]; prev = dpasos;
     }
     return pasos;
+  }
+  // Fin de una rama que salta flujos de la cadena (por ejemplo, un camino rápido que «continúa en» un flujo posterior). En la conversación
+  // unida no corta el recorrido ni salta al flujo siguiente: se ve una tarjeta «Fin de este camino» y el recorrido sigue por la otra salida
+  // de la decisión más cercana que llevó ahí («¿Y si hubiera sido …?»). Así quien revisa ve dónde muere una rama y dónde sigue la otra.
+  function marcarFinesDeRama(pasos, finesRama) {
+    const byId = Object.fromEntries(pasos.map((s) => [s.id, s])); const preds = {};
+    for (const s of pasos) for (const e of arr(s.siguiente)) (preds[e.a] = preds[e.a] || []).push({ s, e });
+    const etiqueta = (e) => e.si || e.label || e.etiqueta || "";
+    for (const F of finesRama) {
+      const visto = new Set([F.id]); const cola = [F.id]; let hallado = null;
+      while (cola.length && !hallado) {
+        const id = cola.shift();
+        for (const { s, e } of preds[id] || []) {
+          const outs = arr(s.siguiente);
+          if (s.tipo === "decision" && outs.length > 1) { const otra = outs.find((o) => o !== e && byId[o.a] && !visto.has(o.a)); if (otra) { hallado = { D: s, tomada: e, otra }; break; } }
+          if (!visto.has(s.id)) { visto.add(s.id); cola.push(s.id); }
+        }
+      }
+      if (!hallado) continue;
+      F.tipo = "fin_rama"; F._rama = { id: hallado.D.id, decision: hallado.D.diagrama || hallado.D.etapa || "", tomada: etiqueta(hallado.tomada), otra: etiqueta(hallado.otra) };
+      F.siguiente = [{ a: hallado.otra.a }];
+    }
   }
   // Un flujo y, si continúa en otro (continua_en), los pasos de ese otro
   const nodosDe = (a) => nodosCadena(a.continua_en && porId[a.continua_en] ? [a, porId[a.continua_en]] : [a]);
@@ -420,7 +463,7 @@ function buildGuion(sow, opts = {}) {
   const prefijoFlujo = (a) => (/^[A-Za-z]{1,3}\d+(\.\d+)?$/.test(a.id || "") && !norm(a.nombre).startsWith(norm(a.id)) && !/^(flujo|flow)\b/.test(norm(a.nombre)) ? `${a.id} · ` : "");
   const metaJ = new Map();           // id del recorrido -> { agentes: [ids de flujo], clave: "principal" | "completo" | "<paso>:<etiqueta>" }
   const opcionJ = {};                // flujo -> paso -> etiqueta normalizada -> { clave, base }: qué recorrido muestra cada opción elegida con un botón
-  const basePrincipal = {};          // flujo -> nombre del recorrido principal (sin canal ni modo)
+  const completoMuestra = new Set(); // «flujo|paso|opción» que se ven en el recorrido completo
   // «forzar» = el recorrido que DEFINE esa opción (camino principal, o el recorrido de esa elección); si no, gana el primero que la muestra
   const registrarOpcion = (ag, paso, etiqueta, val, forzar) => { const p = (opcionJ[ag] = opcionJ[ag] || {}); const o = (p[sinPrefijo(paso)] = p[sinPrefijo(paso)] || {}); const k = norm(etiqueta); if (k && (!o[k] || (forzar && !o[k].forzado))) o[k] = { ...val, forzado: !!forzar }; };
   // Botones de un solo toque que la persona ve en un paso: el único botón de un mensaje, el que abre un formulario y el que lo envía
@@ -436,7 +479,7 @@ function buildGuion(sow, opts = {}) {
     // usuarios que solo repiten el toque de un botón del mensaje anterior: no se dibujan
     const oculto = new Set();
     for (const m of pasos) { const bts = arr(m.botones); if (!bts.length) continue; for (const e of arr(m.siguiente)) { const t = nodes[e.a]; if (t && t.tipo === "usuario" && !resolverNodo(t) && bts.some((b) => norm(b) === norm(t.mensaje || t.diagrama) || similar(b, t.mensaje || t.diagrama))) oculto.add(t.id); } }
-    const BASE_VISIBLES = ["usuario", "mensaje", "formulario", "webview", "tercero", "asesor", "fin"];
+    const BASE_VISIBLES = ["usuario", "mensaje", "formulario", "webview", "tercero", "asesor", "fin", "fin_rama"];
     const visible = (t) => { if (t.ocultar || oculto.has(t.id)) return false; if (BASE_VISIBLES.includes(t.tipo)) return true; if (t.tipo === "api") { const rz = resolverNodo(t); return !!rz && rz.recurso.visible !== false && !rz.respaldo; } return false; };
     const succ = (X) => {
       const res = []; const seen = new Set();
@@ -464,6 +507,7 @@ function buildGuion(sow, opts = {}) {
 
     const llegada = {}; const padre = {}; const emitido = new Set(); const pasosOut = []; const alternos = []; const elecciones = []; const consumidos = new Map();
     const plantillaId = a.entrada === "outbound" ? (pasos.find((s) => s.tipo === "mensaje" && !s._de) || {}).id : null;
+    const plantillas = new Set([plantillaId, ...arr(a._sueltos).filter((d) => d.entrada === "outbound").map((d) => (pasos.find((s) => s.tipo === "mensaje" && s._de === d.id) || {}).id)].filter(Boolean));
 
     // Abre un recurso (webview, Flow o pasos del kit). `over` pone el texto/botón del mensaje que ya existe en el SOW.
     function abrir(X, key, over, nota) {
@@ -514,7 +558,7 @@ function buildGuion(sow, opts = {}) {
           else if (am && am.tipo === "ubicacion") { out.push({ tipo: "ubicacion", nombre: mock(am.nombre || marca.nombre), direccion: mock(am.direccion || "Dirección de ejemplo"), nota: nota() }); out.push({ tipo: "texto", texto: cut(body, 4096) }); }
           else if (am && am.tipo === "video") out.push({ tipo: "video", placeholder: { emoji: "🎬", texto: mock(am.titulo || "Video") }, duracion: am.duracion || "0:30", caption: cut(body, 1024), nota: nota() });
           else if (rz && !bts.length && !arr(X.lista).length && ["ubicacion", "ecommerce"].includes(rz.recurso.id)) { const ab = abrir(X, key, null, nota); out.push(...ab.pasos, ...ab.despues); }
-          else if (plantillaId === X.id) {
+          else if (plantillas.has(X.id)) {
             out.push({ tipo: "notificacion", titulo: marca.nombre, texto: cut(body, 90), fecha: "ahora" });
             out.push({ tipo: "plantilla", cuerpo: cut(body, 1024), botones: bts.slice(0, 10).map((t) => ({ tipo: "respuesta", titulo: cut(t, 20) })), nota: nota("Plantilla enviada por la entidad; debe estar aprobada por Meta.") });
           } else if (bts.length === 1 && sig && (sig.tipo === "tercero" || (sig.tipo === "api" && resolverNodo(sig)) || (sig.tipo === "formulario" && resolverNodo(sig)))) {
@@ -545,6 +589,10 @@ function buildGuion(sow, opts = {}) {
           break; }
         case "asesor": out.push({ tipo: "sistema", estilo: "asesor", texto: mock(X.diagrama || "Conversación derivada a un asesor"), nota: nota() }); break;
         case "fin": out.push({ tipo: "fin", texto: cut(mock(X.diagrama || "Fin de la conversación"), 80) }); break;
+        case "fin_rama": { const r = X._rama || {};
+          out.push({ tipo: "sistema", estilo: "fin-camino", texto: cut(`Fin de este camino${r.tomada ? ` («${mock(r.tomada)}»)` : ""}: ${mock(X.diagrama || "la conversación termina aquí")}`, 200), nota: nota() });
+          out.push({ tipo: "sistema", estilo: "camino", texto: cut(`¿Y si en «${mock(r.decision || "la decisión anterior")}» hubiera sido «${mock(r.otra || "la otra opción")}»? El recorrido sigue por ese camino.`, 240), nota: "Separador del recorrido unido: lo de arriba es una rama que termina; lo de abajo es la otra rama de la misma decisión." });
+          break; }
         default: out.push({ tipo: "texto", texto: mock(X.diagrama || X.tipo), nota: nota() });
       }
       return canal === "whatsapp" ? out : adaptarCanal(out, canal);
@@ -574,7 +622,6 @@ function buildGuion(sow, opts = {}) {
       const irDe = (t) => (t ? nid(t) : null);
       if (X.tipo === "fin") { pasosOut.push(...steps); return; }
       const btnStep = steps.find((s) => !s._chat && ["botones", "lista", "plantilla"].includes(s.tipo));
-      if (btnStep) btnStep._sow = { ag: X._de || (comp ? a._completo[0].id : a.id), id: sinPrefijo(X.id), tit: titulosBotones(X) };   // para el recorrido completo
       if (eleccion && !X._de && !comp) elecciones.push({ X, outs, principal });
       if (btnStep) {
         const tit = titulosBotones(X);
@@ -606,8 +653,7 @@ function buildGuion(sow, opts = {}) {
     const unico = (nm, extra) => { let r = nm; if (nombresUsados.has(r) && extra) r = `${nm} (${extra})`; for (let i = 2; nombresUsados.has(r); i++) r = `${nm} (${i})`; nombresUsados.add(r); return r; };
     const nuevo = (id, nombre, par, resumen, puntos, ps, clave) => { metaJ.set(id, { agentes: agentesJ, clave }); return { id, nombre, ...(multiModo ? { modo, par } : {}), canal: skin, tech: tech(ps), resumen, puntos, pasos: ps }; };
     const principalJ = nuevo(idBase + sfx, base + sufijo, parBase, comp ? a._resumen : resumenAg, comp ? a._puntos : grupos, pasosOut, comp ? "completo" : "principal");
-    if (comp) { principalJ.pasos = linealizar(pasosOut); principalJ.tech = tech(principalJ.pasos); return [principalJ]; }
-    if (!basePrincipal[a.id]) basePrincipal[a.id] = base;
+
     // Lo que el recorrido principal muestra en modo automático (su camino principal): esas opciones y botones quedan registrados como suyos
     const salidaPor = (outs, L) => { const o = outs.find((x) => norm(x.label) === norm(L)); return o ? o.to : null; };
     // Solo la opción que el recorrido TOCA en cada elección (la principal en el recorrido principal; la que lleva al nodo siguiente en una ruta)
@@ -621,7 +667,7 @@ function buildGuion(sow, opts = {}) {
         const L = lab != null && titulosBotones(Y).find((tt) => norm(tt) === norm(lab)); if (L) registrarOpcion(a.id, Y.id, L, val, forzar);
       });
     }
-    {
+    if (!comp) {
       const nodoDe = new Map(pasos.map((s) => [nid(s), s])); const enCamino = []; const visto = new Set(); let i = 0;
       while (i >= 0 && i < pasosOut.length && !visto.has(i)) { visto.add(i); const Y = nodoDe.get(pasosOut[i].id); if (Y) { enCamino.push(Y); if (consumidos.has(Y.id)) enCamino.push(consumidos.get(Y.id)); } if (pasosOut[i].tipo === "fin") break; i = siguienteKit(pasosOut, i); }
       registrarRuta(enCamino, { clave: "principal", base }, true, null, new Map(elecciones.map((e) => [e.X.id, e.principal.label])));
@@ -633,6 +679,24 @@ function buildGuion(sow, opts = {}) {
     const seguirDesde = (pre, t0) => { const seguir = []; const g = new Set(pre.map((x) => x.id)); let t = t0; while (t && !g.has(t.id)) { g.add(t.id); seguir.push(t); const so = ordenar(succ(t), g); t = (so[0] || {}).to; } return { ruta: [...pre, ...seguir], vuelve: t || null, desde: pre.length }; };
     // Etiquetas de las decisiones entre Y y el siguiente nodo visible (pasando por los pasos invisibles: API, decisiones), en orden
     const etiquetasCamino = (Y, o) => { const cad = [Y, ...arr(o.via), o.to]; const r = []; for (let i = 0; i < cad.length - 1; i++) { const e = cad[i + 1] && arr(cad[i].siguiente).find((x) => x.a === cad[i + 1].id); if (e && e.si) r.push(e.si); } return r.length ? r : o.label ? [o.label] : []; };
+    // Los webviews de un paso, como los ve la persona en el camino que sigue (etqs = etiquetas de las decisiones que vienen después)
+    function ajustarWebviews(st, etqs, cambios) {
+      const salida = etqs[0] || "";
+      for (const s of st) {
+        if (!s.webview || !webviews[s.webview]) continue;
+        // el camino que sigue dice qué opción eligió la persona en un selector del formulario: el formulario la muestra (y lo que viene después)
+        for (const sel of arr(formDeWv[s.webview])) {
+          const op = sel.opciones.find((x) => norm(x).length > 3 && etqs.some((l) => norm(x) === norm(l) || norm(l).includes(norm(x))));
+          if (op && norm(op) !== norm(sel.valor) && !cambios.some((c) => c.etiqueta === sel.etiqueta)) cambios.push({ etiqueta: sel.etiqueta, de: sel.valor, a: op });
+        }
+        s.webview = webviewCoherente(s.webview, cambios);
+        for (const e of etqs) s.webview = webviewConChip(s.webview, e);
+        if (salida && FALLA.test(salida)) s.webview = webviewConError(s.webview, salida);
+      }
+    }
+    // Lo que la persona ESCRIBE en el camino que sigue, si el SOW lo da: demo.pasos.<id>.alternos = { "<salida de la decisión>": "<texto>" }
+    const alternoDe = (Y, etq) => { const k = Y.tipo === "usuario" && Object.keys(Y.alternos || {}).find((x) => norm(x) === norm(etq)); return k ? String(Y.alternos[k]) : null; };
+    function textoAlterno(Y, st, etqs) { const v = alternoDe(Y, etqs[0]); const u = v != null && st.find((s) => s.tipo === "usuario"); if (u) u.texto = mock(v); }
     // Pasos del kit de una ruta lineal. En cada elección queda como principal la opción que lleva al nodo siguiente de la ruta (o la `elegida`);
     // un formulario o pantalla externa cuya salida es una falla abre la variante de su webview con la ✕ (regla A6).
     function pasosDeRuta(ruta, vuelve, elegida) {
@@ -645,22 +709,22 @@ function buildGuion(sow, opts = {}) {
         if (b && opcionesKit(b).length > 1 && lab != null) { const ix = titulosBotones(Y).findIndex((tt) => norm(tt) === norm(lab)); if (ix >= 0) b.principal = ix; }
         // la falla es la de la PRIMERA decisión después del formulario (la que lo valida), no la de un paso posterior (p. ej. el desembolso)
         const desdeY = ctx.consumido || Y; const oS = nextN ? (ctx.consumido ? succ(ctx.consumido) : outsY).find((x) => x.to === nextN) : null;   // un mensaje que abre el formulario: la salida es la del formulario
-        const etqs = oS ? etiquetasCamino(desdeY, oS) : []; const salida = etqs[0] || "";
-        for (const s of st) {
-          if (!s.webview || !webviews[s.webview]) continue;
-          // el camino que sigue dice qué opción eligió la persona en un selector del formulario: el formulario la muestra (y lo que viene después)
-          for (const sel of arr(formDeWv[s.webview])) {
-            const op = sel.opciones.find((x) => norm(x).length > 3 && etqs.some((l) => norm(x) === norm(l) || norm(l).includes(norm(x))));
-            if (op && norm(op) !== norm(sel.valor) && !cambios.some((c) => c.etiqueta === sel.etiqueta)) cambios.push({ etiqueta: sel.etiqueta, de: sel.valor, a: op });
-          }
-          s.webview = webviewCoherente(s.webview, cambios);
-          if (salida && FALLA.test(salida)) s.webview = webviewConError(s.webview, salida);
-        }
+        const etqs = oS ? etiquetasCamino(desdeY, oS) : [];
+        ajustarWebviews(st, etqs, cambios); textoAlterno(Y, st, etqs);
         ps.push(...st); k += salto;
       }
       const ultimo = ruta[ruta.length - 1]; const sigo = succ(ultimo)[0]; const dv = vuelve || (sigo && sigo.to);
       ps.push({ tipo: "fin", texto: ultimo.tipo === "fin" ? cut(mock(ultimo.diagrama || "Fin"), 80) : dv ? `Vuelve al paso «${cut(mock(dv.etapa || dv.diagrama || dv.mensaje || ""), 40)}»` : "Fin de la conversación" });
       return ps.filter((s, i) => !(s.tipo === "fin" && i < ps.length - 1));
+    }
+    if (comp) {
+      const r = completoConRamas(); principalJ.pasos = r.pasos; principalJ.tech = tech(r.pasos);
+      // el nombre, los flujos y el resumen cuentan también los flujos que se unieron en una bifurcación
+      const deJ = [...agentesJ, ...r.unidos]; metaJ.set(principalJ.id, { agentes: deJ, clave: "completo" });
+      const num = (x) => Number((/\d+/.exec(x) || [0])[0]); const o = [...deJ].sort((x, y) => num(x) - num(y));
+      if (r.unidos.length) { principalJ.nombre = principalJ.nombre.replace(`${agentesJ[0]} a ${agentesJ[agentesJ.length - 1]} ·`, () => `${o[0]} a ${o[o.length - 1]} ·`); principalJ.resumen = principalJ.resumen.replace(agentesJ.join(", "), () => o.join(", ")); }
+      principalJ.puntos = [...o.map((x) => `${x} · ${mock(porId[x].nombre)}`), ...r.lista];
+      return [principalJ];
     }
     // Elecciones de la persona dentro de una ruta (desde `desde`): cada opción que no se tomó y lleva a otro lado va a `cola` para su propio recorrido
     const eleccionesEnRuta = (ruta, desde, nombreBase, cola) => {
@@ -670,12 +734,14 @@ function buildGuion(sow, opts = {}) {
         for (const L of titulosBotones(Y)) { const t = salidaPor(outsY, L); if (t && t !== tomado) cola.push({ pre: ruta.slice(0, k + 1), Y, L, t, contexto: nombreBase }); }
       }
     };
+    // Salen todos los recorridos. El tope solo frena un SOW con tantas combinaciones que la lista no se pueda usar; si recorta, se avisa.
+    const topeOp = 60, topeAlt = Number(demo.max_alternos) || 60; const recortados = [];
     let m = 0; const firmas = new Map();   // firma de la ruta -> { clave, base } del recorrido que ya la muestra
     function recorridoEleccion(p, out) {
       const { ruta, vuelve, desde } = seguirDesde(p.pre, p.t);
       const firma = `${ruta.map((x) => x.id).join(">")}|${vuelve ? vuelve.id : ""}`; const clave = `${sinPrefijo(p.Y.id)}:${norm(p.L)}`;
       if (firmas.has(firma)) { registrarOpcion(a.id, p.Y.id, p.L, firmas.get(firma)); return; }
-      if (m >= 12) return;
+      if (m >= topeOp) { recortados.push(p.contexto ? `${p.contexto} → ${mock(p.L)}` : mock(p.L)); return; }
       const etapa = mock(p.Y.etapa || p.Y.diagrama || "");
       const nombre = unico(p.contexto ? `${p.contexto} → ${mock(p.L)}` : `${corto} · ${mock(p.L)}`, etapa || sinPrefijo(p.Y.id));
       const ps = pasosDeRuta(ruta, vuelve, { k: p.pre.length - 1, etiqueta: p.L });
@@ -689,42 +755,167 @@ function buildGuion(sow, opts = {}) {
     // Ramas que decide el sistema (no la persona); detrás de cada una, las decisiones de la persona que aparecen en ese camino
     const alternosJ = []; const vistos = new Set(); let n = 0;
     for (const { X, o } of alternos) {
-      if (n >= 8 || !o.to || X._de) continue;   // las ramas del flujo al que se continúa ya salen en su propio recorrido
+      if (!o.to || X._de) continue;   // las ramas del flujo al que se continúa ya salen en su propio recorrido
       const { ruta, vuelve, desde } = seguirDesde(camino(X), o.to);
       const sig = ruta.map((x) => x.id).join(">"); if (vistos.has(sig)) continue; vistos.add(sig);
       const dec = (o.via || []).filter((v) => v.tipo === "decision").pop() || {};
+      if (n >= topeAlt) { recortados.push(`${mock(String(dec.diagrama || X.diagrama || a.nombre).replace(/[¿?]/g, "").trim())}: ${mock(o.label || "otro caso")}`); continue; }
       const nombreAlt = unico(`${corto} · ${mock(String(dec.diagrama || X.diagrama || a.nombre).replace(/[¿?]/g, "").trim())}: ${mock(o.label || "otro caso")}`);
       const clave = `${sinPrefijo(dec.id || X.id)}:${norm(o.label || "")}`;
       alternosJ.push(nuevo(`${idBase}${sfx}_alt${++n}`, nombreAlt + sufijo, `${parBase}_alt${n}`, `Camino alterno decidido por el sistema: ${mock(o.label || "otro caso")}.`, [], pasosDeRuta(ruta, vuelve), clave));
       registrarRuta(ruta, { clave, base: nombreAlt }, false);
       const cola = []; eleccionesEnRuta(ruta, desde, nombreAlt, cola); for (const q of cola) recorridoEleccion(q, alternosJ);
     }
+    if (recortados.length) {
+      const av = `${a.id}: ${recortados.length} recorrido(s) no salen en la lista por el tope (${topeAlt} caminos del sistema y ${topeOp} opciones de la persona por flujo): ${recortados.map((x) => `«${x}»`).join(", ")}.`;
+      if (!avisos.includes(av)) avisos.push(av);
+    }
     return [principalJ, ...eleccionesJ, ...alternosJ];
-  }
 
-  // Recorrido completo: el camino principal (la opción principal de cada elección) en una sola conversación lineal. Las demás opciones terminan
-  // en un aviso que nombra el recorrido propio de esa opción; las que vuelven a un paso del camino (reintentos, «Corregir») siguen volviendo a él.
-  function linealizar(src) {
-    const orden = []; const visto = new Set(); let i = 0;
-    while (i >= 0 && i < src.length && !visto.has(i)) { visto.add(i); orden.push(i); if (src[i].tipo === "fin") break; i = siguienteKit(src, i); }
-    const out = orden.map((k) => JSON.parse(JSON.stringify(src[k])));
-    if (!out.length || out[out.length - 1].tipo !== "fin") out.push({ tipo: "fin", texto: "Fin de la conversación" });
-    const enOut = new Set(out.map((p) => p.id).filter(Boolean)); const fines = [];
-    const finPara = (texto) => { let f = fines.find((x) => x.texto === texto); if (!f) { f = { id: `completo_otra_${fines.length + 1}`, tipo: "fin", texto }; fines.push(f); } return f.id; };
-    out.forEach((s, k) => {
-      delete s.ir;
-      const ops = opcionesKit(s); if (!ops || !ops.length) return;
-      const sig = () => { const nx = out[k + 1]; if (!nx.id) { nx.id = `completo_p${k + 1}`; enOut.add(nx.id); } return nx.id; };
-      const pi = Math.min(s.principal || 0, ops.length - 1);
-      ops.forEach((b, bi) => {
-        if (bi === pi) { if (b.ir || !s._chat) b.ir = sig(); return; }
-        if (b.ir && enOut.has(b.ir)) return;
-        if (s._chat) { if (b.ir) b.ir = sig(); return; }
-        const sw = s._sow || {}; const r = ((opcionJ[sw.ag] || {})[sw.id] || {})[norm(arr(sw.tit)[bi] || b.titulo)];
-        b.ir = finPara(r ? `Esta opción tiene su propio recorrido en la lista: «${r.base}».` : basePrincipal[sw.ag] ? `Esta opción se recorre en «${basePrincipal[sw.ag]}».` : "Esta opción sale del camino principal del recorrido completo.");
-      });
-    });
-    return [...out, ...fines];
+    // ---- recorrido completo: TODA la conversación, con cada bifurcación marcada ----
+    // En cada bifurcación se ve un camino hasta su fin y después el otro. Tres marcas: «Bifurcación N» (quién decide y qué camino se ve),
+    // «Fin del camino…» y «Camino…» (por dónde sigue). Las bifurcaciones que aparecen dentro de un camino se numeran 3.1, 3.2…
+    // Lo que ya se vio no se repite: se dice en qué bifurcación está. Un camino que termina en «Ver Flujo 3» sigue con ese flujo ahí mismo.
+    // demo.completo (opcional): persona («el titular»), despues ({ "F3": "F6" }: flujo que empieza después de otro); demo.pasos.<decisión>.decide.
+    function completoConRamas() {
+      const cfg = demo.completo || {}; const persona = cfg.persona || "la persona"; const despues = cfg.despues || {};
+      const out = []; const cola = []; const lista = []; let pend = []; let ids = 0; const conteo = {};
+      const vistas = new Map(); const emitidos = new Set(); const unidos = new Map();   // firma -> dónde se vio · pasos ya mostrados · flujo -> bifurcación donde se une
+      const cadenaIds = a._completo.map((x) => x.id); const flujoDe = (X) => X._de || cadenaIds[0];
+      const nombreF = (d) => mock(d.nombre || d.id).replace(/_/g, " ");
+      const ancla = (s) => (s.id = s.id || `completo_p${++ids}`);
+      const alSiguiente = (f) => pend.push(f);
+      const poner = (...ss) => ss.forEach((s) => { if (pend.length) { const id = ancla(s); pend.forEach((f) => f(id)); pend = []; } out.push(s); });
+      const chip = (estilo, texto, nota) => ({ tipo: "sistema", estilo, texto: cut(texto, 420), nota });
+      const minus = (t) => (/^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+      const punto = (t) => String(t).replace(/[\s.]+$/, "") + ".";
+      const etapaDe = (X) => cut(mock(X.etapa || X.diagrama || X.mensaje || ""), 60);
+      const firmaDe = (X) => [X.tipo, norm(mock(X.mensaje || X.diagrama || "")), titulosBotones(X).map(norm).join("/")].join("|");
+      const inicio = start.tipo === "usuario" || visible(start) ? { siguiente: [{ a: start.id }] } : start;
+      const primero = (ordenar(succ(inicio))[0] || {}).to;
+      const enPrincipal = new Set(seguirDesde([], primero).ruta.map((x) => x.id));
+      // Flujo que nombra el final de un camino («Ver Flujo 3 · …»), o null
+      const flujoNombrado = (X) => { if (X.tipo !== "fin") return null; const tx = ` ${norm(X.diagrama || "")} `; return agentes.find((d) => d.id !== flujoDe(X) && [d.id, String(d.nombre || "").split(":")[0]].map(norm).some((k) => k && tx.includes(` ${k} `))) || null; };
+      const seUne = (X) => { const d = flujoNombrado(X); return d && !cadenaIds.includes(d.id) && !unidos.has(d.id) ? d : null; };
+      // ¿Hay algo por mostrar desde aquí que todavía no se ha visto en este recorrido?
+      const esNuevo = (X, camino, g = new Set()) => {
+        if (!X || enPrincipal.has(X.id) || camino.has(X.id) || g.has(X.id)) return false; g.add(X.id);
+        if (X.tipo === "fin") return !!seUne(X);
+        return !vistas.has(firmaDe(X)) || succ(X).some((o) => esNuevo(o.to, camino, g));
+      };
+      // Qué pasa en un camino que no se sigue mostrando: termina, vuelve, se junta con el principal o ya se vio
+      const adonde = (X, camino, fin) => {
+        if (!X) return "la conversación termina aquí";
+        if (X.tipo === "fin") {
+          const d = flujoNombrado(X);
+          if (d) return `sigue en «${nombreF(d)}»${unidos.has(d.id) ? `, que se ve en la bifurcación ${unidos.get(d.id)}` : cadenaIds.includes(d.id) ? ([...emitidos].some((x) => (nodes[x] || {})._de === d.id) ? ", que ya se vio" : ", que se ve más adelante") : ""}`;
+          return /^fin\b/i.test(X.diagrama || "Fin") ? "la conversación termina aquí" : minus(mock(X.diagrama));
+        }
+        if (camino.has(X.id) || (enPrincipal.has(X.id) && emitidos.has(X.id))) return `vuelve a «${etapaDe(X)}»`;
+        if (enPrincipal.has(X.id)) return `sigue en «${etapaDe(X)}»`;
+        const v = vistas.get(firmaDe(X)); return v && fin ? `pasa a «${etapaDe(X)}», igual que en la bifurcación ${v}` : v ? `ya se vio en la bifurcación ${v}` : "ya se vio en este recorrido";
+      };
+      const quienDecide = (dec) => dec.decide || (/\b(eligi|elige|escog|selecci|prefier)/i.test(dec.diagrama || "") ? persona : "el sistema");
+      const decisionDe = (o) => arr(o.via).filter((v) => v.tipo === "decision").pop() || null;
+      const etiquetaEn = (dec, o) => { const c = [...arr(o.via), o.to]; const i = dec ? c.findIndex((v) => v && v.id === dec.id) : -1; const e = i >= 0 && c[i + 1] && arr(dec.siguiente).find((x) => x.a === c[i + 1].id); return mock((e && e.si) || o.label || "la otra opción"); };
+      const numero = (ctx) => { const k = ctx.num || ""; conteo[k] = (conteo[k] || 0) + 1; return k ? `${k}.${conteo[k]}` : String(conteo[k]); };
+      const N_BIF = "Aquí la conversación se divide: se ve un camino hasta su fin y después el otro."; const N_FIN = "Este camino termina aquí. Lo que sigue es el otro camino de la misma bifurcación, no la continuación de este."; const N_CAM = "Empieza el otro camino de la bifurcación.";
+      const FIN = (num, etq, tx) => chip("fin-camino", `Fin del camino «${etq}» (bifurcación ${num}): ${punto(tx)}`, N_FIN);
+      const CAM = (num, etq, tx) => chip("camino", `Camino «${etq}» (bifurcación ${num}): ${punto(tx)}`, N_CAM);
+      const USUARIO = (t) => ({ tipo: "usuario", texto: t, nota: "Se toca la otra opción del mismo mensaje." });
+      const ir = (o) => { if (o.to && !llegada[o.to.id]) llegada[o.to.id] = { via: arr(o.via), label: o.label }; return o.to; };
+      // Un camino de una bifurcación, desde su primer paso hasta su fin, con su cierre
+      function rama(o, num, etq, ctx, antes) {
+        const c = { num, camino: new Set(ctx.camino), notas: [], alFin: [], etq }; if (antes) antes(c);
+        const tx = recorrer(ir(o), c); const f = FIN(num, etq, [tx, ...c.notas].join("; ")); if (c.alFin.length) { const id = ancla(f); c.alFin.forEach((g) => g(id)); } poner(f);
+      }
+      // Bifurcaciones que no decide un botón (el sistema, un servicio o lo que la persona hizo en una pantalla). repetir(o) vuelve a mostrar el paso con ese resultado.
+      function bifurcar(alternas, princ, ctx, repetir) {
+        const grupos = new Map(); for (const o of alternas) { const d = decisionDe(o); const k = d ? d.id : ""; if (!grupos.has(k)) grupos.set(k, { d, os: [] }); grupos.get(k).os.push(o); }
+        const orden = (g) => { const i = arr(princ.via).findIndex((v) => g.d && v.id === g.d.id); return i < 0 ? 99 : i; };   // la decisión que ocurre antes va primero
+        for (const { d, os } of [...grupos.values()].sort((x, y) => orden(x) - orden(y))) {
+          const num = numero(ctx); const preg = d ? punto(mock(d.diagrama || "")).replace(/([?!])\.$/, "$1") : ""; const quien = d ? quienDecide(d) : "el sistema"; const ultimo = etiquetaEn(d, princ);
+          lista.push(`Bifurcación ${num} · decide ${quien}${preg ? `: ${preg}` : ""} Caminos: ${[...os.map((o) => etiquetaEn(d, o)), ultimo].map((x) => `«${x}»`).join(" · ")}`);
+          os.forEach((o, i) => {
+            const etq = etiquetaEn(d, o); const rep = repetir(o); const nuevo = rep || esNuevo(o.to, ctx.camino); const cab = `Bifurcación ${num} · decide ${quien}${preg ? `: ${preg}` : "."}`;
+            if (!nuevo) { poner(i ? CAM(num, etq, adonde(o.to, ctx.camino)) : chip("bifurcacion", `${cab} Camino «${etq}»: ${punto(adonde(o.to, ctx.camino))}`, N_BIF)); return; }
+            poner(i ? CAM(num, etq, "se ve ahora") : chip("bifurcacion", `${cab} Camino «${etq}»`, N_BIF));
+            rama(o, num, etq, ctx, (c) => { if (rep) poner(...rep(c)); });
+          });
+          poner(CAM(num, ultimo, ctx.num ? "sigue por aquí" : "el recorrido sigue"));
+        }
+      }
+      // Entra a otro flujo: por la salida que ya se eligió antes de llegar (la misma opción) o, si no, por su camino principal con sus bifurcaciones
+      function entrar(d, ctx) {
+        unidos.set(d.id, ctx.num); const e0 = nodes[`${d.id}__${(arr(d.pasos)[0] || {}).id}`]; const outs = ordenar(visible(e0) ? [{ to: e0, label: "", via: [] }] : succ({ siguiente: [{ a: e0.id }] }), ctx.camino);
+        ctx.flujo = d.id; const misma = outs.find((o) => ctx.etq && norm(o.label) === norm(ctx.etq)); if (misma) return recorrer(ir(misma), ctx);
+        if (outs.length > 1) bifurcar(outs.slice(1), outs[0], ctx, () => null);
+        return recorrer(ir(outs[0] || {}), ctx);
+      }
+      // Recorre desde X hasta que el camino termina. Devuelve cómo termina (en el camino principal pone el fin del recorrido).
+      function recorrer(X, ctx) {
+        for (;;) {
+          if (X && X.tipo === "fin" && !ctx.principal) {
+            const d = seUne(X); if (d) return entrar(d, ctx);
+            const e = ctx.flujo && ctx.flujo === flujoDe(X) && !flujoNombrado(X) ? agentes.find((x) => x.id === despues[ctx.flujo] && !unidos.has(x.id)) : null;
+            if (e) { poner(chip("camino", `Después, ${punto(nombreF(e))}`, "Otro flujo que empieza después, con el resultado del anterior.")); ctx.etq = ""; return entrar(e, ctx); }
+            return adonde(X, ctx.camino);
+          }
+          if (!X || X.tipo === "fin") { if (ctx.principal) poner({ tipo: "fin", texto: X ? cut(mock(X.diagrama || "Fin de la conversación"), 80) : "Fin de la conversación" }); return "la conversación termina aquí"; }
+          if (!ctx.principal && !esNuevo(X, ctx.camino)) return adonde(X, ctx.camino, true);
+          const Y = X; const outsY = succ(Y); const mostrar = (o, cambios) => { const c = { outs: outsY }; const st = conv(Y, c); const etqs = o ? etiquetasCamino(c.consumido || Y, o) : []; ajustarWebviews(st, etqs, cambios); textoAlterno(Y, st, etqs); for (const s of st) for (const b of arr(s.botones)) if (b.accion === "repetir") b.ir = ancla(st[0]); return { st, consumido: c.consumido }; };
+          const prueba = mostrar(null, []); const E = prueba.consumido || Y;
+          ctx.camino.add(Y.id); ctx.camino.add(E.id); emitidos.add(Y.id); emitidos.add(E.id); for (const Z of [Y, E]) if (!vistas.has(firmaDe(Z))) vistas.set(firmaDe(Z), ctx.num || "");
+          const eleccion = !prueba.consumido && esEleccion(Y, outsY); const outs = ordenar(E === Y ? outsY : succ(E), ctx.camino); const princ = outs[0] || {}; ctx.cambios = ctx.cambios || [];
+          if (!eleccion) {
+            // las otras salidas, en el orden del SOW
+            const alternas = (E === Y ? outsY : succ(E)).filter((o) => o.to !== princ.to || o.label !== princ.label).filter((o) => !enPrincipalPorFinDeRama(o)); const pantalla = prueba.st.some((s) => (s.webview || s.flow) && !s._chat);
+            // El resultado se ve DENTRO de la pantalla (o es lo que la persona escribe): cada camino la vuelve a mostrar con el suyo. Si no, la marca va después del paso.
+            const repetir = (o) => (pantalla || alternoDe(Y, etiquetasCamino(E, o)[0]) != null ? (c) => { c.cambios = [...ctx.cambios]; return mostrar(o, c.cambios).st; } : null);
+            const conRep = alternas.filter((o) => repetir(o)); const sinRep = alternas.filter((o) => !repetir(o));
+            if (conRep.length) bifurcar(conRep, princ, ctx, repetir);
+            const { st } = mostrar(princ.to ? princ : null, ctx.cambios);
+            poner(...st);
+            if (sinRep.length) bifurcar(sinRep, princ, ctx, () => null);
+            X = ir(princ); continue;
+          }
+          // Elección con botones o lista: las opciones que llevan a algo no visto se recorren; las demás se mencionan
+          const { st } = mostrar(null, ctx.cambios); const b = st.find((s) => !s._chat && opcionesKit(s)); const kit = opcionesKit(b); const tit = titulosBotones(Y).slice(0, kit.length);
+          const ops = tit.map((L, i) => ({ L, i, o: outs.find((o) => norm(o.label) === norm(L)) || princ })); const nuevas = [];
+          for (const x of ops) { x.nueva = esNuevo(x.o.to, ctx.camino); if (x.nueva && !nuevas.some((y) => y.o.to === x.o.to)) nuevas.push(x); }
+          const px = ops.find((x) => x.o === princ) || ops[0]; const sigue = ctx.principal || px.nueva || !nuevas.length ? px : nuevas[nuevas.length - 1]; const alts = nuevas.filter((x) => x.o.to !== sigue.o.to);
+          for (const x of [...alts, sigue]) completoMuestra.add(`${flujoDe(Y)}|${sinPrefijo(Y.id)}|${norm(x.L)}`);
+          b.principal = (alts[0] || sigue).i; poner(...st);
+          const vistasOp = ops.filter((x) => x.o.to !== sigue.o.to && !alts.some((y) => y.o.to === x.o.to));
+          const deSigue = ops.filter((x) => x.o.to === sigue.o.to); const mismas = (x) => ops.filter((y) => y.o.to === x.o.to);
+          if (!ctx.principal) for (const x of vistasOp) { ctx.notas.push(`«${x.L}» ${adonde(x.o.to, ctx.camino)}`); ctx.alFin.push((id) => { kit[x.i].ir = id; }); }
+          let num = "";
+          if (alts.length) {
+            num = numero(ctx); lista.push(`Bifurcación ${num} · decide ${persona}${Y.etapa ? ` en «${mock(Y.etapa)}»` : ""}. Caminos: ${[...alts, sigue].map((x) => `«${x.L}»`).join(" · ")}`);
+            alts.forEach((x, i) => {
+              const entrada = (id) => mismas(x).forEach((y) => { kit[y.i].ir = id; });
+              if (!i) { alSiguiente(entrada); poner(chip("bifurcacion", `Bifurcación ${num} · decide ${persona}. Camino «${x.L}»`, N_BIF)); } else { poner(CAM(num, x.L, "se ve ahora"), USUARIO(x.L)); alSiguiente(entrada); }
+              rama(x.o, num, x.L, ctx);
+            });
+            poner(CAM(num, sigue.L, ctx.num ? "sigue por aquí" : "el recorrido sigue"), USUARIO(sigue.L));
+          }
+          const irSigue = (id) => { deSigue.forEach((y) => { kit[y.i].ir = id; });
+            if (ctx.principal) for (const x of vistasOp) { const r = ((opcionJ[flujoDe(Y)] || {})[sinPrefijo(Y.id)] || {})[norm(x.L)]; const n = chip("fin-camino", `«${x.L}»: ${adonde(x.o.to, ctx.camino)}.${r ? ` También tiene su propio recorrido en la lista: «${r.base}».` : ""} El recorrido sigue por «${sigue.L}».`, "Opción que ya se vio en este recorrido."); n.ir = id; kit[x.i].ir = ancla(n); cola.push(n); } };
+          if (!ctx.principal && !sigue.nueva) { ctx.alFin.push((id) => deSigue.forEach((y) => { kit[y.i].ir = id; })); if (nuevas.length === 0) return `«${sigue.L}» ${adonde(sigue.o.to, ctx.camino)}`; }
+          else alSiguiente(irSigue);
+          X = ir(sigue.o);
+        }
+      }
+      // Una rama con su tarjeta «Fin de este camino» (fin_rama) ya muestra el otro lado de su decisión: no se marca dos veces
+      function enPrincipalPorFinDeRama(o) { const d = decisionDe(o); return !!d && o.to && enPrincipal.has(o.to.id) && pasos.some((s) => s.tipo === "fin_rama" && s._rama && s._rama.id === d.id && enPrincipal.has(s.id)); }
+      const raiz = { num: "", camino: new Set(), notas: [], alFin: [], principal: true };
+      const o0 = ordenar(succ(inicio)); if (o0.length > 1) bifurcar(o0.slice(1), o0[0], raiz, () => null);
+      recorrer(ir(o0[0] || {}), raiz);
+      // Lo que quedó fuera se avisa: el recorrido completo tiene que ser completo
+      const fuera = pasos.filter((s) => s.tipo !== "fin" && visible(s) && !emitidos.has(s.id) && !vistas.has(firmaDe(s)));
+      if (fuera.length && canal === CAN.canalesDeAgente(sow, a._completo[0])[0]) avisos.push(`El recorrido completo no muestra ${fuera.length} paso(s): ${fuera.map((s) => `${flujoDe(s)}.${sinPrefijo(s.id)} (${etapaDe(s)})`).join(", ")}. Si es un flujo que empieza después de otro, dilo en sow.demo.completo.despues.`);
+      return { pasos: [...out, ...cola], lista, unidos: [...unidos.keys()] };
+    }
   }
 
   const journeys = [];
@@ -753,9 +944,10 @@ function buildGuion(sow, opts = {}) {
   const cadena = agentes.filter((a) => !destinosCadena.has(a.id)).map(cadenaDe).sort((p, q) => q.length - p.length)[0] || [];
   if (cadena.length >= 2) {
     const a0 = cadena[0]; const aN = cadena[cadena.length - 1]; const ids = cadena.map((x) => x.id);
-    const sint = { ...a0, continua_en: null, pasos: nodosCadena(cadena), _completo: cadena,
+    const sueltos = agentes.filter((x) => !cadena.includes(x));
+    const sint = { ...a0, continua_en: null, pasos: [...nodosCadena(cadena), ...sueltos.flatMap(pasosSueltos)], _completo: cadena, _sueltos: sueltos,
       nombre: `${a0.id} a ${aN.id} · Recorrido completo: ${mock(a0.nombre)} → ${mock(aN.nombre)}`,
-      _resumen: `Une en una sola conversación el camino principal de los flujos ${ids.join(", ")}. Las opciones que se salen de ese camino terminan con un aviso que dice en qué recorrido de la lista se ven.`,
+      _resumen: `La conversación completa de los flujos ${ids.join(", ")}, con cada bifurcación marcada: en cada una se ve primero un camino hasta su fin y después el otro, para que no parezcan parte del mismo flujo.`,
       _puntos: cadena.map((x) => `${x.id} · ${mock(x.nombre)}`) };
     const comp = []; agregar(sint, comp, CAN.canalesDeAgente(sow, a0), false);
     if (comp.length) journeys.unshift(...comp);
@@ -788,7 +980,7 @@ function buildGuion(sow, opts = {}) {
   }
   avisos.push(...sinCampos);
   if (sinInferir.length) avisos.push(`No se pudo inferir un valor realista para: ${[...new Set(sinInferir)].join("; ")}. Se usó un código genérico; defínelo en el SOW (campo «ejemplo» / paso «mensaje») con lo que digan el presow y Diio, o en sow.demo.datos.`);
-  const sistemaSteps = todos.filter((p) => p.tipo === "sistema" && p.estilo !== "asesor").length;
+  const sistemaSteps = todos.filter((p) => p.tipo === "sistema" && !["asesor", "bifurcacion", "camino", "fin-camino"].includes(p.estilo)).length;
   if (sistemaSteps) avisos.push(`${sistemaSteps} paso(s) de sistema visibles en el chat: revisa que no sean llamadas a API.`);
   const porRecurso = {}; for (const [, u] of usados) porRecurso[u.id] = (porRecurso[u.id] || 0) + 1;
   const stats = {
@@ -797,7 +989,7 @@ function buildGuion(sow, opts = {}) {
     flows: Object.keys(flows).length, webviews: Object.keys(webviews).length, recursos: porRecurso, pagos: porRecurso.pago || 0,
   };
 
-  for (const j of journeys) for (const s of j.pasos) { delete s._chat; delete s._sow; if (s.tipo === "botones") for (const b of s.botones) delete b.accion; }
+  for (const j of journeys) for (const s of j.pasos) { delete s._chat; if (s.tipo === "botones") for (const b of s.botones) delete b.accion; }
   const soloOtroCanal = journeys.length > 0 && journeys.every((j) => j.canal && j.canal !== "whatsapp");
   const nombresCanal = [...canalesUsados].map((c) => CAN.CANALES[c].nombre).join(" · ");
   const modosPresentes = MODOS.filter((m) => journeys.some((j) => j.modo === m));
@@ -831,7 +1023,7 @@ function buildGuion(sow, opts = {}) {
       for (const q of `${c.dado || ""} ${c.cuando || ""}`.matchAll(VERBO_ELECCION)) {
         const L = norm(q[1]); const pasosL = ops[L]; if (!pasosL || pasosL.size !== 1) continue;
         const r = ((opcionJ[ag0] || {})[[...pasosL][0]] || {})[L]; if (!r) continue;
-        sumar(ag0, r.clave); if (r.clave === "principal") sumar(ag0, "completo");   // el completo recorre el camino principal de cada flujo de la cadena
+        sumar(ag0, r.clave); if (completoMuestra.has(`${ag0}|${[...pasosL][0]}|${L}`)) sumar("*", "completo");   // el completo muestra la opción en su camino o en una bifurcación
       }
     }
     for (const jid of dest) { if (!casosPorJ.has(jid)) casosPorJ.set(jid, []); casosPorJ.get(jid).push(id); }
@@ -842,7 +1034,7 @@ function buildGuion(sow, opts = {}) {
   for (const j of journeys) {
     const mt = metaJ.get(j.id); if (!mt) continue;
     const hs = historias.filter((h) => mt.agentes.includes(h.agente)); const cs = casosPorJ.get(j.id) || [];
-    const partes = [`Flujo del SOW: ${mt.agentes.length > 1 ? `${mt.agentes[0]} a ${mt.agentes[mt.agentes.length - 1]}` : nombreFlujo(mt.agentes[0])}`];
+    const partes = [`Flujo del SOW: ${mt.agentes.length > 2 ? [...mt.agentes].sort((x, y) => x.localeCompare(y, "es", { numeric: true })).join(", ") : mt.agentes.length > 1 ? mt.agentes.join(" a ") : nombreFlujo(mt.agentes[0])}`];
     if (historias.length) partes.push(`Historias: ${hs.length ? hs.map((h) => h.id).join(", ") : "ninguna en este flujo"}`, `Casos UAT: ${cs.length ? cs.join(", ") : "ninguno vinculado en el SOW"}`);
     const r0 = String(j.resumen || "").replace(/[\s.]+$/, "");
     j.resumen = `${r0 ? r0 + ". " : ""}${partes.join(" · ")}.`;
